@@ -527,6 +527,22 @@
     box-shadow: 0 20px 60px rgba(0,0,0,.35);
     width: 100%; max-width: 440px; padding: 26px; max-height: 90vh; overflow-y: auto;
   }
+  .modal.modal-wide { max-width: 880px; }
+  .modal-grid { display: grid; grid-template-columns: 1fr; gap: 0 18px; }
+  .modal-grid .span-all { grid-column: 1 / -1; }
+  @media (min-width: 760px) {
+    .modal { max-width: 520px; }
+    .modal.modal-wide { max-width: 880px; }
+    .modal-grid { grid-template-columns: 1fr 1fr; }
+  }
+  .pos-field label.pos-choice {
+    display: flex; align-items: center; gap: 9px; cursor: pointer;
+    font-size: 13.5px; font-weight: 800; color: var(--ink);
+  }
+  .pos-field label.pos-choice input[type=radio] { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); flex: none; }
+  .pos-field .pos-hint { font-weight: 600; color: var(--ink-soft); font-size: 12px; }
+  .pos-field.is-off input[type=text] { background: var(--surface-2); color: var(--ink-soft); cursor: not-allowed; }
+  .pos-field.is-on input[type=text] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .modal h3 { font-size: 24px; margin: 0 0 6px; }
   .modal p.sub { color: var(--ink-soft); font-size: 13.5px; margin: 0 0 22px; line-height: 1.5; }
   .field { margin-bottom: 16px; }
@@ -1656,8 +1672,9 @@
 
 <!-- MODAL: add/edit client -->
 <div class="modal-backdrop" id="clientModalBackdrop">
-  <div class="modal">
+  <div class="modal modal-wide">
     <h3 id="clientModalTitle">Nuovo cliente</h3>
+    <div class="modal-grid">
     <div class="field">
       <label>Nome / Ragione sociale</label>
       <input type="text" id="clientNameInput" placeholder="Es. Alfa Service Srl">
@@ -1671,9 +1688,16 @@
       <label>Codice cliente (opzionale)</label>
       <input type="text" id="clientCodeInput" placeholder="Es. C001">
     </div>
-    <div class="field">
-      <label>Indirizzo (opzionale)</label>
-      <input type="text" id="clientAddressInput" placeholder="Via Roma 12">
+    <!-- Cerut direct ("sus adresa, jos coordonatele, la fiecare o bifa;
+         se ia in considerare doar ce e bifat"): itinerarul sofer
+         foloseste fie adresa, fie coordonatele - niciodata amandoua. -->
+    <div class="field pos-field span-all" id="clientPosAddrBox">
+      <label class="pos-choice"><input type="radio" name="clientPosMode" value="address" id="clientPosModeAddr"> Usa l'indirizzo per l'itinerario <span class="pos-hint">(la posizione si calcola dall'indirizzo)</span></label>
+      <input type="text" id="clientAddressInput" placeholder="Via Roma 12" style="margin-top:8px;">
+    </div>
+    <div class="field pos-field span-all" id="clientPosCoordBox">
+      <label class="pos-choice"><input type="radio" name="clientPosMode" value="coords" id="clientPosModeCoords"> Usa le coordinate per l'itinerario <span class="pos-hint">(preciso: lat, lon da Google Maps)</span></label>
+      <input type="text" id="clientCoordsInput" placeholder="Es. 45.665300, 12.243100" inputmode="decimal" style="margin-top:8px;">
     </div>
     <div class="field">
       <label>Comune</label>
@@ -1725,9 +1749,10 @@
         <option value="">— nessuno / da suggerire —</option>
       </select>
     </div>
-    <div class="field">
+    <div class="field span-all">
       <label>Note (opzionale)</label>
       <textarea id="clientNoteInput" rows="2" style="width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--ink);font-size:14px;font-family:'Figtree',sans-serif;resize:vertical;"></textarea>
+    </div>
     </div>
     <div class="error-msg" id="clientModalError"></div>
     <div class="modal-actions">
@@ -4397,8 +4422,38 @@
       document.getElementById('clientTimeByInput').value = client && client.time_by ? client.time_by : '';
       document.getElementById('clientNoteInput').value = client && client.note ? client.note : '';
       fillDriverSelect(document.getElementById('clientDriverInput'), client ? client.assigned_driver_email : '');
+      var hasCoords = !!(client && client.lat != null && client.lon != null);
+      var coordsTxt = hasCoords ? (Number(client.lat).toFixed(6) + ', ' + Number(client.lon).toFixed(6)) : '';
+      document.getElementById('clientCoordsInput').value = coordsTxt;
+      var startMode = (client && client.coords_precise && hasCoords) ? 'coords' : 'address';
+      clientPosInitial = { mode: startMode, coords: coordsTxt, address: client && client.address ? client.address : '' };
+      document.getElementById(startMode === 'coords' ? 'clientPosModeCoords' : 'clientPosModeAddr').checked = true;
+      clientPosSync();
       document.getElementById('clientModalError').textContent = '';
       document.getElementById('clientModalBackdrop').classList.add('open');
+    }
+    var clientPosInitial = { mode: 'address', coords: '', address: '' };
+    function clientPosMode() {
+      return document.getElementById('clientPosModeCoords').checked ? 'coords' : 'address';
+    }
+    // Doar optiunea bifata e activa; cealalta e stinsa si blocata.
+    function clientPosSync() {
+      var m = clientPosMode();
+      var a = document.getElementById('clientPosAddrBox'), c = document.getElementById('clientPosCoordBox');
+      a.classList.toggle('is-on', m === 'address'); a.classList.toggle('is-off', m !== 'address');
+      c.classList.toggle('is-on', m === 'coords'); c.classList.toggle('is-off', m !== 'coords');
+      document.getElementById('clientAddressInput').disabled = (m !== 'address');
+      document.getElementById('clientCoordsInput').disabled = (m !== 'coords');
+    }
+    document.getElementById('clientPosModeAddr').addEventListener('change', clientPosSync);
+    document.getElementById('clientPosModeCoords').addEventListener('change', clientPosSync);
+    // Accepta "45.6653, 12.2431", "45,6653 12,2431" etc. Italia: lat 35-48, lon 6-19.
+    function parseClientCoords(txt) {
+      var nums = String(txt || '').match(/-?\d+(?:[.,]\d+)?/g);
+      if (!nums || nums.length < 2) return null;
+      var lat = parseFloat(nums[0].replace(',', '.')), lon = parseFloat(nums[1].replace(',', '.'));
+      if (!isFinite(lat) || !isFinite(lon) || lat < 35 || lat > 48 || lon < 6 || lon > 19) return null;
+      return { lat: lat, lon: lon };
     }
 
     document.getElementById('openAddClientModalBtn').addEventListener('click', function () { openClientModal(null); });
@@ -4713,8 +4768,21 @@
         assigned_driver_email: document.getElementById('clientDriverInput').value,
       };
       if (editingClientId) payload.client_id = editingClientId;
+      // Pozitia: se trimite doar daca s-a schimbat ceva (alegere / adresa /
+      // coordonate), ca o simpla schimbare de telefon sa nu stearga coordonatele.
+      var posMode = clientPosMode();
+      var coordsTxt = document.getElementById('clientCoordsInput').value.trim();
+      if (posMode === 'coords') {
+        var pc = parseClientCoords(coordsTxt);
+        if (!pc) { errEl.textContent = 'Coordinate non valide. Esempio: 45.665300, 12.243100'; return; }
+        if (!editingClientId || clientPosInitial.mode !== 'coords' || coordsTxt !== clientPosInitial.coords) {
+          payload.position_mode = 'coords'; payload.lat = pc.lat; payload.lon = pc.lon;
+        }
+      } else if (editingClientId && (clientPosInitial.mode !== 'address' || payload.address.trim() !== (clientPosInitial.address || '').trim())) {
+        payload.position_mode = 'address';
+      }
       call(payload).then(function (res) {
-        if (!res.ok) { errEl.textContent = 'Impossibile salvare il cliente.'; return; }
+        if (!res.ok) { errEl.textContent = res.error ? ('Impossibile salvare: ' + res.error) : 'Impossibile salvare il cliente.'; return; }
         document.getElementById('clientModalBackdrop').classList.remove('open');
         lastClients = null;
         loadClients();
