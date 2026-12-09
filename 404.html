@@ -1570,6 +1570,14 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
               Importa file
             </button>
+            <!-- Documentul cu manleva (se reface la cateva zile): se incarca
+                 direct de aici; actualizeaza doar clientii existenti (dupa
+                 cod) - cod cancello, ore, note pentru sofer. -->
+            <input type="file" id="importManlevaFileInput" accept=".xlsx,.xls,.ods" style="display:none;">
+            <button class="btn btn-ghost owner-only" id="openImportManlevaBtn">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M9 14l2 2 4-4"/></svg>
+              Importa manleva
+            </button>
             <button class="btn btn-accent owner-only" id="openAddClientModalBtn">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
               Nuovo cliente
@@ -4516,6 +4524,8 @@
     });
 
     function openImportPreview(totalRows, parsedRows, headers, fieldByHeader) {
+      importMode = 'clients';
+      document.getElementById('importClientsConfirmBtn').textContent = 'Importa';
       var skipped = totalRows - parsedRows.length;
       document.getElementById('importClientsSummary').textContent =
         parsedRows.length + ' client' + (parsedRows.length === 1 ? 'e pronto' : 'i pronti') + ' per l\'importazione' +
@@ -4552,9 +4562,12 @@
       document.getElementById('importClientsModalBackdrop').classList.add('open');
     }
     document.getElementById('importClientsCancelBtn').addEventListener('click', function () {
+      importMode = 'clients';
+      document.getElementById('importClientsConfirmBtn').textContent = 'Importa';
       document.getElementById('importClientsModalBackdrop').classList.remove('open');
     });
     document.getElementById('importClientsConfirmBtn').addEventListener('click', function () {
+      if (importMode === 'manleva') { confirmManlevaImport(this); return; }
       if (!importParsedRows.length) return;
       var btn = this;
       btn.disabled = true; btn.textContent = 'Importazione…';
@@ -4566,6 +4579,115 @@
         applyZonesToClients();
       });
     });
+    // ---- Importa manleva (documentul cu manleva / chiavi / cod cancello) ----
+    var importMode = 'clients';
+    var manlevaRows = [];
+    function manlevaCell(v) {
+      if (v == null) return '';
+      if (typeof v === 'number') {
+        if (v > 0 && v < 1) { var m = Math.round(v * 1440); return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2) + ':00'; }
+        return String(v);
+      }
+      return String(v).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    function manlevaHhmm(h, m) {
+      h = parseInt(h, 10); m = parseInt(m || '0', 10);
+      return (h >= 0 && h <= 23 && m >= 0 && m <= 59) ? ('0' + h).slice(-2) + ':' + ('0' + m).slice(-2) : '';
+    }
+    // "6.3" = 06:30, "PRIMA DELLE 7" = entro 07:00, "DOPO LE 8.30" = non prima di 08:30;
+    // intervalle ("6:30/7:00", "tra le 7 e le 8") raman doar in nota.
+    function manlevaParseTime(tm) {
+      var t = (tm || '').toUpperCase().trim();
+      if (!t) return { nb: '', by: '' };
+      if (/\bTRA\b|\bE LE\b|\/|\bA\b\s*\d|\d\s+\d|\d\s*-\s*\d|,,/.test(t)) return { nb: '', by: '' };
+      if (t.indexOf('DOPO') >= 0 && t.indexOf('PRIMA') >= 0) return { nb: '', by: '' };
+      var first = '', m = /(\d{1,2})\s*[.,:]\s*(\d{1,2})/.exec(t);
+      if (m) { var mi = m[2]; if (mi.length === 1) mi += '0'; first = manlevaHhmm(m[1], mi); }
+      else { m = /\b(\d{1,2})\b/.exec(t); if (m) first = manlevaHhmm(m[1], '0'); }
+      if (!first) return { nb: '', by: '' };
+      return (t.indexOf('DOPO') >= 0 || t.indexOf('DALLE') >= 0) ? { nb: first, by: '' } : { nb: '', by: first };
+    }
+    function parseManlevaWorkbook(wb) {
+      var byCode = {}, order = [];
+      wb.SheetNames.forEach(function (sn) {
+        var aoa = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' });
+        if (aoa.length < 2) return;
+        var hdr = aoa[0].map(function (h) { return manlevaCell(h).toLowerCase(); });
+        var iName = hdr.indexOf('ragione sociale'), iManl = hdr.indexOf('manleva'), iGiro = hdr.indexOf('giro');
+        var iCode = hdr.indexOf('codice');
+        if (iCode < 0 && iGiro > 0) iCode = iGiro - 1;
+        if (iName < 0 || iManl < 0 || iCode < 0) return;
+        var iKey = hdr.indexOf('chiave'), iRem = hdr.indexOf('telecomando'), iGate = hdr.indexOf('codice cancello'), iNote = hdr.indexOf('note'), iTm = iManl + 1;
+        for (var r = 1; r < aoa.length; r++) {
+          var row = aoa[r];
+          var get = function (i) { return i >= 0 ? manlevaCell(row[i]) : ''; };
+          var code = get(iCode);
+          if (!/^\d{4,7}$/.test(code)) continue;
+          var d = byCode[code];
+          if (!d) { d = byCode[code] = { code: code }; order.push(code); }
+          var f = { name: get(iName), manl: get(iManl).toUpperCase(), tm: get(iTm), key: get(iKey), rem: get(iRem), gate: get(iGate), note: get(iNote) };
+          Object.keys(f).forEach(function (k) { if (f[k] && !d[k]) d[k] = f[k]; });
+        }
+      });
+      return order.map(function (code) {
+        var d = byCode[code], tm = manlevaParseTime(d.tm || ''), parts = [];
+        if (d.manl === 'SI' || d.manl === 'NO') parts.push('Manleva: ' + d.manl);
+        if (d.key) parts.push('Chiave: ' + d.key);
+        if (d.rem) parts.push('Telecomando: ' + d.rem);
+        if (d.tm) parts.push('Orario: ' + d.tm);
+        if (d.note) parts.push(d.note);
+        return { code: code, name: d.name || '', gate: /^(SI|NO)$/i.test(d.gate || '') ? '' : (d.gate || ''), nb: tm.nb, by: tm.by, note: parts.join(' · ') };
+      });
+    }
+    document.getElementById('openImportManlevaBtn').addEventListener('click', function () {
+      document.getElementById('importManlevaFileInput').click();
+    });
+    document.getElementById('importManlevaFileInput').addEventListener('change', function (e) {
+      var file = e.target.files[0];
+      var input = this;
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function (ev) {
+        var rows;
+        try { rows = parseManlevaWorkbook(XLSX.read(ev.target.result, { type: 'array' })); }
+        catch (err) { alert('Impossibile leggere questo file. Verifica che sia un Excel valido.'); input.value = ''; return; }
+        input.value = '';
+        if (!rows.length) { alert('Nessun cliente riconosciuto: servono le colonne CODICE, RAGIONE SOCIALE e MANLEVA.'); return; }
+        manlevaRows = rows;
+        importMode = 'manleva';
+        document.getElementById('importClientsSummary').textContent = 'Controllo il file…';
+        document.getElementById('importClientsPreviewBody').innerHTML = '';
+        document.getElementById('importClientsError').textContent = '';
+        document.getElementById('importClientsConfirmBtn').textContent = 'Aggiorna clienti';
+        document.getElementById('importClientsConfirmBtn').disabled = true;
+        document.getElementById('importClientsConfirmBtn').style.opacity = '.5';
+        document.getElementById('importClientsModalBackdrop').classList.add('open');
+        call({ action: 'fleet_import_manleva', slug: slug, password: password, rows: rows, dry_run: true }).then(function (res) {
+          if (!res || !res.ok) { document.getElementById('importClientsSummary').textContent = ''; document.getElementById('importClientsError').textContent = (res && res.error) || 'Errore durante il controllo del file.'; return; }
+          document.getElementById('importClientsSummary').textContent =
+            res.in_file + ' clienti nel file · ' + res.matched + ' trovati · ' + res.to_update + ' da aggiornare · ' + res.unchanged + ' già aggiornati' +
+            (res.not_found_count ? ' · ' + res.not_found_count + ' non presenti (non vengono creati)' : '') + '.';
+          var html = '<p style="font-size:13px;color:var(--ink-soft);">Si aggiornano: codice cancello, orari e note per l\'autista. Le note scritte a mano da te non vengono toccate.</p>';
+          if (res.not_found && res.not_found.length) {
+            html += '<p style="font-size:12.5px;color:var(--ink-soft);margin-top:8px;"><b>Non presenti tra i clienti:</b> ' + res.not_found.map(function (n) { return esc((n.name || n.code)); }).join(', ') + (res.not_found_count > res.not_found.length ? '…' : '') + '</p>';
+          }
+          document.getElementById('importClientsPreviewBody').innerHTML = html;
+          document.getElementById('importClientsConfirmBtn').disabled = !res.to_update;
+          document.getElementById('importClientsConfirmBtn').style.opacity = res.to_update ? '1' : '.5';
+        });
+      };
+      reader.readAsArrayBuffer(file);
+    });
+    function confirmManlevaImport(btn) {
+      btn.disabled = true; btn.textContent = 'Aggiornamento…';
+      call({ action: 'fleet_import_manleva', slug: slug, password: password, rows: manlevaRows }).then(function (res) {
+        btn.disabled = false; btn.textContent = 'Importa'; importMode = 'clients';
+        if (!res || !res.ok) { document.getElementById('importClientsError').textContent = (res && res.error) || 'Errore durante l\'aggiornamento.'; return; }
+        document.getElementById('importClientsModalBackdrop').classList.remove('open');
+        lastClients = null;
+        loadClients();
+      });
+    }
     document.getElementById('clientModalClose').addEventListener('click', function () {
       document.getElementById('clientModalBackdrop').classList.remove('open');
     });
