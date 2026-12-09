@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v680"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v681"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -1358,10 +1358,8 @@
     var skipped = relevant.filter(function (i) { return i.load_status === 'skipped'; });
     var bolle = 0, colli = 0;
     loaded.forEach(function (it) {
-      if (it.bolle && it.bolle.length) {
-        bolle += it.bolle.length;
-        it.bolle.forEach(function (b) { (b.prodotti || []).forEach(function (p) { colli += Number(p.colli) || 0; }); });
-      } else { bolle += 1; }
+      bolle += caricoClientBolle(it);
+      colli += caricoClientColli(it);
     });
     var html = '<div style="padding:0 16px 12px;">' +
       '<div style="background:var(--surface);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow-sm);">' +
@@ -1557,55 +1555,100 @@
     caricoRenderClient();
   }
 
+  // Cerut direct ("nu imi zice fiecare client cate colii are o bola
+  // poate avea mai multe colii"): numarul de colli vine pe BOLLA
+  // (b.colli, din borderò) si, daca lipseste, din suma produselor; pe
+  // client vine din colli_count, altfel din suma bollelor. Inainte se
+  // numarau doar colli-urile din lista de produse, care la borderò e
+  // goala - de aceea ecranul arata mereu "0 Colli".
+  function caricoBollaColli(b) {
+    var n = Number(b && b.colli);
+    if (n) return n;
+    var sum = 0;
+    ((b && b.prodotti) || []).forEach(function (p) { sum += Number(p.colli) || 0; });
+    return sum;
+  }
+  function caricoClientColli(it) {
+    var n = Number(it && it.colli_count);
+    if (n) return n;
+    var sum = 0;
+    ((it && it.bolle) || []).forEach(function (b) { sum += caricoBollaColli(b); });
+    return sum;
+  }
+  function caricoClientBolle(it) {
+    return it && it.bolle && it.bolle.length ? it.bolle.length : 1;
+  }
+
   function caricoTotals(upToIdx) {
-    var clienti = upToIdx, boli = 0, colli = 0;
+    var boli = 0, colli = 0;
     for (var i = 0; i < upToIdx; i++) {
-      var it = caricoOrder[i];
-      if (it.bolle && it.bolle.length) {
-        boli += it.bolle.length;
-        it.bolle.forEach(function (b) { (b.prodotti || []).forEach(function (p) { colli += Number(p.colli) || 0; }); });
-      } else {
-        boli += 1;
-      }
+      boli += caricoClientBolle(caricoOrder[i]);
+      colli += caricoClientColli(caricoOrder[i]);
     }
-    return { clienti: clienti, boli: boli, colli: colli };
+    return { clienti: upToIdx, boli: boli, colli: colli };
   }
 
   function caricoRenderClient() {
     var el = document.getElementById('screen-carico');
     var it = caricoOrder[caricoIdx];
     var tot = caricoTotals(caricoIdx);
-    var html = '<div style="position:fixed;top:0;left:0;right:0;background:var(--surface);border-bottom:1px solid var(--line);padding:calc(14px + var(--safe-top,0px)) 16px 14px;z-index:20;">' +
+    var total = caricoOrder.length;
+    var pct = total ? Math.round((caricoIdx / total) * 100) : 0;
+    var clientColli = caricoClientColli(it);
+    var nBolle = caricoClientBolle(it);
+    var stat = function (num, label, color) {
+      return '<div style="flex:1;background:rgba(255,255,255,.12);border-radius:12px;padding:8px 6px;text-align:center;">' +
+        '<b style="display:block;font-size:22px;line-height:1.1;color:' + color + ';font-weight:800;">' + num + '</b>' +
+        '<span style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#E6EAF2;">' + label + '</span></div>';
+    };
+    var html = '<div style="position:fixed;top:0;left:0;right:0;background:#14213D;padding:calc(12px + var(--safe-top,0px)) 16px 12px;z-index:20;box-shadow:0 2px 12px rgba(0,0,0,.25);">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
-      '<button id="carico-exit-btn" style="background:none;border:none;color:var(--ink-soft);font-size:20px;">←</button>' +
-      '<b style="font-size:14px;color:var(--ink);">Carico camion</b>' +
-      '<button id="carico-restart-btn" title="Ricomincia dall\'inizio" style="background:none;border:none;color:var(--ink-soft);font-size:18px;width:20px;">↺</button></div>' +
+      '<button id="carico-exit-btn" aria-label="Indietro" style="background:rgba(255,255,255,.14);border:none;color:#fff;font-size:22px;width:44px;height:44px;border-radius:12px;">←</button>' +
+      '<b style="font-size:18px;color:#fff;letter-spacing:.02em;">Carico camion</b>' +
+      '<button id="carico-restart-btn" aria-label="Ricomincia dall\'inizio" style="background:rgba(255,255,255,.14);border:none;color:#fff;font-size:20px;width:44px;height:44px;border-radius:12px;">↺</button></div>' +
+      '<div style="height:8px;background:rgba(255,255,255,.2);border-radius:8px;overflow:hidden;margin-bottom:10px;"><div style="height:100%;width:' + pct + '%;background:#2EE6A6;border-radius:8px;"></div></div>' +
       '<div style="display:flex;gap:8px;">' +
-      '<div style="flex:1;background:var(--surface-2);border-radius:10px;padding:6px 8px;text-align:center;font-size:11px;color:var(--ink-soft);"><b style="display:block;font-size:15px;color:var(--ink);">' + tot.clienti + '/' + caricoOrder.length + '</b>Clienti</div>' +
-      '<div style="flex:1;background:var(--surface-2);border-radius:10px;padding:6px 8px;text-align:center;font-size:11px;color:var(--ink-soft);"><b style="display:block;font-size:15px;color:var(--ink);">' + tot.boli + '</b>Bolle</div>' +
-      '<div style="flex:1;background:var(--surface-2);border-radius:10px;padding:6px 8px;text-align:center;font-size:11px;color:var(--ink-soft);"><b style="display:block;font-size:15px;color:var(--ink);">' + tot.colli + '</b>Colli</div>' +
+      stat(tot.clienti + '/' + total, 'Clienti', '#FFFFFF') +
+      stat(tot.boli, 'Bolle', '#FFD166') +
+      stat(tot.colli, 'Colli', '#2EE6A6') +
       '</div></div>';
-    html += '<div style="padding:calc(126px + var(--safe-top,0px)) 16px 110px;">';
-    html += '<h2 style="margin:6px 0 14px;font-size:19px;color:var(--ink);">' + escapeHtml(it.client_name) + '</h2>';
+    html += '<div style="padding:calc(172px + var(--safe-top,0px)) 14px 128px;">';
+    // Cardul clientului: numele mare + totalul de colli foarte vizibil.
+    html += '<div style="background:var(--surface);border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:0 4px 18px rgba(20,33,61,.14);border:2px solid #14213D;">' +
+      '<div style="font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#E8542B;margin-bottom:4px;">Cliente ' + (caricoIdx + 1) + ' di ' + total + '</div>' +
+      '<h2 style="margin:0 0 6px;font-size:26px;line-height:1.15;font-weight:800;color:var(--ink);word-break:break-word;">' + escapeHtml(it.client_name) + '</h2>' +
+      (it.address ? '<div style="font-size:16px;font-weight:600;color:var(--ink);margin-bottom:12px;">📍 ' + escapeHtml(it.address) + '</div>' : '<div style="margin-bottom:10px;"></div>') +
+      '<div style="display:flex;gap:10px;">' +
+      '<div style="flex:1;background:#E8542B;color:#fff;border-radius:14px;padding:10px 8px;text-align:center;"><b style="display:block;font-size:40px;line-height:1;font-weight:800;">' + (clientColli || '—') + '</b><span style="font-size:14px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;">' + (clientColli === 1 ? 'Collo' : 'Colli') + '</span></div>' +
+      '<div style="flex:1;background:#14213D;color:#fff;border-radius:14px;padding:10px 8px;text-align:center;"><b style="display:block;font-size:40px;line-height:1;font-weight:800;">' + nBolle + '</b><span style="font-size:14px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;">' + (nBolle === 1 ? 'Bolla' : 'Bolle') + '</span></div>' +
+      '</div></div>';
     if (it.bolle && it.bolle.length) {
-      it.bolle.forEach(function (b) {
-        html += '<div style="background:var(--surface);border-radius:14px;padding:14px 16px;margin-bottom:10px;box-shadow:var(--shadow-sm);">' +
-          '<h4 style="margin:0 0 8px;font-size:13px;color:var(--ink-soft);font-weight:700;">Bolla ' + escapeHtml(b.numero || '—') + '</h4>';
-        (b.prodotti || []).forEach(function (p, i) {
-          html += '<div style="display:flex;justify-content:space-between;padding:7px 0;' + (i > 0 ? 'border-top:1px solid var(--line);' : '') + 'font-size:13.5px;color:var(--ink);">' +
-            '<span>' + escapeHtml(p.codice || '') + (p.codice && p.descrizione ? ' — ' : '') + escapeHtml(p.descrizione || '') + '</span>' +
-            '<b>' + (p.quantita != null ? 'x' + p.quantita + ' ' : '') + (p.colli != null ? '(' + p.colli + ' colli)' : '') + '</b></div>';
+      it.bolle.forEach(function (b, bi) {
+        var bc = caricoBollaColli(b);
+        html += '<div style="background:var(--surface);border-radius:16px;margin-bottom:12px;box-shadow:0 2px 10px rgba(20,33,61,.12);border-left:8px solid #0F9D8C;overflow:hidden;">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 14px 12px;">' +
+          '<div style="min-width:0;"><div style="font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#0B7A6D;">Bolla ' + (bi + 1) + ' di ' + it.bolle.length + '</div>' +
+          '<div style="font-size:22px;font-weight:800;color:var(--ink);word-break:break-all;">' + escapeHtml(b.numero || '—') + '</div></div>' +
+          '<div style="flex-shrink:0;background:#0F9D8C;color:#fff;border-radius:12px;padding:8px 14px;text-align:center;min-width:72px;"><b style="display:block;font-size:30px;line-height:1;font-weight:800;">' + (bc || '—') + '</b><span style="font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;">' + (bc === 1 ? 'collo' : 'colli') + '</span></div></div>';
+        (b.prodotti || []).forEach(function (p) {
+          html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 14px;border-top:2px solid var(--line);font-size:16px;font-weight:600;color:var(--ink);">' +
+            '<span style="min-width:0;word-break:break-word;">' + escapeHtml(p.codice || '') + (p.codice && p.descrizione ? ' — ' : '') + escapeHtml(p.descrizione || '') + '</span>' +
+            '<b style="flex-shrink:0;font-size:16px;">' + (p.quantita != null ? '×' + p.quantita : '') + (p.colli != null ? ' · ' + p.colli + ' colli' : '') + '</b></div>';
         });
         html += '</div>';
       });
-    } else {
-      html += '<div style="background:var(--surface);border-radius:14px;padding:14px 16px;color:var(--ink);box-shadow:var(--shadow-sm);">' +
-        (it.merchandise_note ? escapeHtml(it.merchandise_note) : '<span style="color:var(--ink-soft);">Nessun dettaglio prodotto disponibile per questo cliente.</span>') + '</div>';
+    }
+    // Nota despre marfa: aratata doar daca e text real (nu rezumatul automat).
+    var note = it.merchandise_note && !/^\d+ bolle( · \d+ coll[io])?$|^\d+ coll[io]$/.test(it.merchandise_note) ? it.merchandise_note : '';
+    if (note) {
+      html += '<div style="background:#FFF4CC;border:2px solid #F2B705;border-radius:14px;padding:12px 14px;margin-bottom:12px;font-size:16px;font-weight:700;color:#3A2E00;">📦 ' + escapeHtml(note) + '</div>';
+    } else if (!(it.bolle && it.bolle.length)) {
+      html += '<div style="background:var(--surface);border-radius:14px;padding:14px;font-size:16px;font-weight:600;color:var(--ink);box-shadow:0 2px 10px rgba(20,33,61,.12);">Nessun dettaglio di bolla per questo cliente.</div>';
     }
     html += '</div>';
-    html += '<div style="position:fixed;bottom:0;left:0;right:0;background:var(--surface);border-top:1px solid var(--line);padding:14px 16px calc(14px + env(safe-area-inset-bottom,0px));display:flex;gap:10px;z-index:20;">' +
-      '<button class="btn btn-danger-outline" id="carico-salta-btn" style="border:1.5px solid var(--danger);color:var(--danger);background:transparent;">Salta</button>' +
-      '<button class="btn btn-accent" id="carico-prossimo-btn" style="flex:2;">Prossimo →</button></div>';
+    html += '<div style="position:fixed;bottom:0;left:0;right:0;background:var(--surface);border-top:2px solid var(--line);padding:12px 14px calc(12px + env(safe-area-inset-bottom,0px));display:flex;gap:10px;z-index:20;box-shadow:0 -4px 16px rgba(0,0,0,.12);">' +
+      '<button id="carico-salta-btn" style="flex:1;min-height:60px;border:3px solid #D64545;color:#D64545;background:#fff;border-radius:16px;font-size:18px;font-weight:800;">Salta</button>' +
+      '<button id="carico-prossimo-btn" style="flex:2;min-height:60px;border:none;background:#0F9D8C;color:#fff;border-radius:16px;font-size:22px;font-weight:800;white-space:nowrap;box-shadow:0 4px 12px rgba(15,157,140,.4);">Prossimo →</button></div>';
     el.innerHTML = html;
     document.getElementById('carico-exit-btn').addEventListener('click', caricoGoBack);
     document.getElementById('carico-restart-btn').addEventListener('click', caricoRestart);
