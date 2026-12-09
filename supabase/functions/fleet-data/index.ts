@@ -101,6 +101,39 @@ function generateTempPassword(): string {
   return out;
 }
 
+// Cerut direct ("ar fi bine ca zona soferului sa o aleg desenand pe
+// harta si sa fie exact acea bucata care este desenata"): un poligon
+// desenat e o lista de puncte [lon, lat]. Testul "punctul cade
+// inauntru" e algoritmul clasic ray-casting - o linie imaginara
+// pornita din punct taie marginile poligonului de un numar impar de
+// ori exact atunci cand punctul e inauntru.
+function pointInPolygon(lat: number, lon: number, poly: number[][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1];
+    const xj = poly[j][0], yj = poly[j][1];
+    const intersect = ((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+// Aria aproximativa (formula shoelace) - folosita DOAR ca departajare
+// la suprapuneri cu numar egal de opriri: zona mai mica (mai
+// specifica) castiga, fiind mai probabil desenata intentionat pentru
+// acel loc anume.
+function polygonArea(poly: number[][]): number {
+  let a = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    a += (poly[j][0] + poly[i][0]) * (poly[j][1] - poly[i][1]);
+  }
+  return Math.abs(a / 2);
+}
+
+function geoPlaceKey(comune: string, cap: string, province: string): string {
+  return [comune, cap, province].map((s) => (s || '').toString().trim().toLowerCase()).join('|');
+}
+
 async function sendPushToDriverEmail(supabase: ReturnType<typeof createClient>, accountEmail: string, title: string, body: string) {
   const { data: driverRow } = await supabase.from('driver_activity').select('device_id').eq('account_email', accountEmail).limit(1);
   if (!driverRow || !driverRow.length) return;
@@ -1283,6 +1316,117 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    // Zonele desenate pe harta au nevoie de UN punct (lat/lon) pentru
+    // fiecare loc de livrare, ca sa se poata testa "cade inauntrul
+    // poligonului". Comunele se geocodifica O SINGURA DATA (Nominatim /
+    // OpenStreetMap, gratuit, fara cheie - acelasi ecosistem ca harta
+    // deja folosita) si raman memorate pentru totdeauna in
+    // fleet_geo_cache - dupa primele borderouri, practic nicio cerere
+    // noua. Plafon mic per apel (Nominatim cere maxim ~1 cerere/sec);
+    // comunele ramase se completeaza singure la apelurile urmatoare.
+    async function geocodePlaces(places: { comune?: string | null; cap?: string | null; province?: string | null }[]) {
+      const keys = Array.from(new Set(
+        places
+          .filter((p) => (p.comune || '').toString().trim())
+          .map((p) => geoPlaceKey((p.comune || '') as string, (p.cap || '') as string, (p.province || '') as string))
+      ));
+      const result: Record<string, { lat: number; lon: number }> = {};
+      if (!keys.length) return result;
+      const { data: cached } = await supabase.from('fleet_geo_cache').select('key, lat, lon').in('key', keys);
+      (cached || []).forEach((c: any) => { if (c.lat != null && c.lon != null) result[c.key] = { lat: c.lat, lon: c.lon }; });
+      const cachedKeys = new Set((cached || []).map((c: any) => c.key));
+      const misses = keys.filter((k) => !cachedKeys.has(k));
+      const toFetch = misses.slice(0, 20);
+      for (const key of toFetch) {
+        const parts = key.split('|');
+        const comune = parts[0];
+        const cap = parts[1];
+        try {
+          const params = new URLSearchParams({ format: 'json', limit: '1', countrycodes: 'it', city: comune });
+          if (cap) params.set('postalcode', cap);
+          const res = await fetch('https://nominatim.openstreetmap.org/search?' + params.toString(), {
+            headers: { 'User-Agent': 'ADB-Smart-Fleet/1.0 (info@adbsmart.it)' },
+          });
+          if (res.ok) {
+            const found = await res.json();
+            if (Array.isArray(found) && found.length) {
+              const lat = Number(found[0].lat);
+              const lon = Number(found[0].lon);
+              if (isFinite(lat) && isFinite(lon)) {
+                result[key] = { lat, lon };
+                await supabase.from('fleet_geo_cache').upsert(
+                  { key, lat, lon, label: found[0].display_name ? String(found[0].display_name).slice(0, 300) : null },
+                  { onConflict: 'key' }
+                );
+              }
+            }
+          }
+          await new Promise((r) => setTimeout(r, 1100));
+        } catch (_e) { /* comuna ramane negeocodificata - se reincearca la urmatorul apel */ }
+      }
+      return result;
+    }
+
+    if (action === 'fleet_list_zone_polygons') {
+      const resolved = await requireFleet(body.slug, body.password);
+      if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
+      const { data, error } = await supabase.from('fleet_zone_polygons').select('*').eq('fleet_id', resolved.fleet.id).order('created_at');
+      if (error) return json({ error: error.message }, 500);
+      return json({ ok: true, polygons: data || [] });
+    }
+
+    // Cerut direct ("sa se poata alege zona soferului in doua moduri,
+    // alegand fie zona fie desenand pe mapa exact ca la idealista...
+    // zona desenata asociata unui sofer trebuie sa fie fixa si sa nu
+    // se schimbe pana la urmatoarea modifica al administratiei"):
+    // poligonul se salveaza ca lista de puncte [lon, lat] si ramane
+    // EXACT cum a fost desenat - nimic nu il modifica automat
+    // vreodata; doar proprietarul flotei il poate salva sau sterge.
+    if (action === 'fleet_save_zone_polygon') {
+      const resolved = await requireFleet(body.slug, body.password, 'owner');
+      if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
+      const driverEmail = (body.driver_email || '').trim().toLowerCase();
+      const name = (body.name || '').toString().slice(0, 120) || null;
+      const rawPolygon = Array.isArray(body.polygon) ? body.polygon : [];
+      if (!driverEmail) return json({ error: 'driver_email obbligatorio' }, 400);
+      const cleaned = rawPolygon
+        .map((p: any) => [Number(p && p[0]), Number(p && p[1])])
+        .filter((p: number[]) => isFinite(p[0]) && isFinite(p[1]));
+      if (cleaned.length < 3 || cleaned.length > 200) return json({ error: 'poligono non valido (servono 3-200 punti)' }, 400);
+      if (body.polygon_id) {
+        const { error } = await supabase.from('fleet_zone_polygons')
+          .update({ driver_email: driverEmail, name, polygon: cleaned, updated_at: new Date().toISOString() })
+          .eq('id', body.polygon_id).eq('fleet_id', resolved.fleet.id);
+        if (error) return json({ error: error.message }, 500);
+        return json({ ok: true });
+      }
+      const { data, error } = await supabase.from('fleet_zone_polygons')
+        .insert({ fleet_id: resolved.fleet.id, driver_email: driverEmail, name, polygon: cleaned })
+        .select().single();
+      if (error) return json({ error: error.message }, 500);
+      return json({ ok: true, polygon: data });
+    }
+
+    if (action === 'fleet_delete_zone_polygon') {
+      const resolved = await requireFleet(body.slug, body.password, 'owner');
+      if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
+      const { error } = await supabase.from('fleet_zone_polygons').delete().eq('id', body.polygon_id).eq('fleet_id', resolved.fleet.id);
+      if (error) return json({ error: error.message }, 500);
+      return json({ ok: true });
+    }
+
+    // Folosit de pagina flotei (previzualizarea borderoului) ca sa
+    // aplice ACEEASI potrivire pe poligoane ca serverul - punctele vin
+    // din acelasi cache, deci ce se arata inainte de import e exact ce
+    // se aplica si la import.
+    if (action === 'fleet_geocode_places') {
+      const resolved = await requireFleet(body.slug, body.password);
+      if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
+      const places = Array.isArray(body.places) ? body.places.slice(0, 80) : [];
+      const points = await geocodePlaces(places);
+      return json({ ok: true, points });
+    }
+
     // Un singur client, adaugat manual - cauta o regula de zona
     // pentru comuna data si, daca gaseste una, sugereaza acel sofer
     // (assignment_source: 'pending', nu inca confirmat). Daca
@@ -1474,7 +1618,7 @@ Deno.serve(async (req) => {
       if (!deliveryDate) return json({ error: 'delivery_date mancante' }, 400);
       if (!rows.length) return json({ error: 'nessuna riga da importare' }, 400);
 
-      const { data: clients } = await supabase.from('fleet_clients').select('id, name, client_code, assigned_driver_email, comune').eq('fleet_id', resolved.fleet.id);
+      const { data: clients } = await supabase.from('fleet_clients').select('id, name, client_code, assigned_driver_email, comune, lat, lon').eq('fleet_id', resolved.fleet.id);
       const clientByName: Record<string, any> = {};
       const clientByCode: Record<string, any> = {};
       (clients || []).forEach((cl: any) => {
@@ -1546,7 +1690,37 @@ Deno.serve(async (req) => {
         });
       }
 
-      const toUpsert = validRows.map((r: any) => {
+      // Cerut direct ("pe mapa as vrea ca sa se poata alege zona
+      // soferului... desenand pe mapa exact ca la idealista, asa toate
+      // consegnele care intra in acea zona ar pleca la acel sofer a
+      // cui ii este zona desenata"): zonele desenate se aplica AICI,
+      // la import. Punctul fiecarei livrari = coordonatele memorate
+      // ale clientului (cand exista si livrarea e la sediu), altfel
+      // centrul comunei de livrare (geocodificat o data, apoi tinut
+      // minte in cache). Prioritatea finala a asignarii:
+      //   1. alegerea manuala pe rand, facuta de padron in lista
+      //      (ramane mereu deasupra - se face DUPA import)
+      //   2. zona desenata pe harta care contine punctul de livrare
+      //   3. soferul memorat al clientului
+      //   4. regula pe comune (Zone e autisti)
+      //   5. "Da assegnare"
+      const { data: polyRows } = await supabase.from('fleet_zone_polygons').select('id, driver_email, polygon').eq('fleet_id', resolved.fleet.id);
+      const zonePolygons = (polyRows || []).filter((p: any) => Array.isArray(p.polygon) && p.polygon.length >= 3);
+      const geoPoints: Record<string, { lat: number; lon: number }> = zonePolygons.length
+        ? await geocodePlaces(validRows.map((r: any) => {
+            const useShip = !!(r.ship_comune || '').trim();
+            return {
+              comune: useShip ? r.ship_comune : r.comune,
+              cap: useShip ? r.ship_cap : r.cap,
+              province: useShip ? r.ship_province : r.province,
+            };
+          }))
+        : {};
+
+      // Pasul 1: datele efective de livrare + candidatii din zonele
+      // desenate, pentru fiecare rand (fara sa decida inca
+      // suprapunerile).
+      const rowCalcs = validRows.map((r: any) => {
         const codeKey = (r.client_code || '').trim().toLowerCase();
         const nameKey = (r.client_name || '').trim().toLowerCase();
         const matched = (codeKey && clientByCode[codeKey]) || clientByName[nameKey];
@@ -1565,12 +1739,13 @@ Deno.serve(async (req) => {
         const effCap = hasOverride ? ((r.ship_cap || '').trim() || null) : ((r.cap || '').trim() || null);
         const effProvince = hasOverride ? ((r.ship_province || '').trim() || null) : ((r.province || '').trim() || null);
 
-        // Asignarea: (1) livrare in alta comuna decat a clientului +
-        // regula de zona pentru acea comuna -> soferul zonei de
-        // LIVRARE, doar pentru acest rand (assignment_override), fara
-        // sa atinga soferul memorat al clientului; (2) altfel, soferul
-        // clientului, ca pana acum; (3) client abia creat - sugestia
-        // de zona i-a fost pusa deja de upsertFleetClients.
+        // Asignarea de baza (fara zonele desenate): (1) livrare in
+        // alta comuna decat a clientului + regula de zona pentru acea
+        // comuna -> soferul zonei de LIVRARE, doar pentru acest rand
+        // (assignment_override), fara sa atinga soferul memorat al
+        // clientului; (2) altfel, soferul clientului, ca pana acum;
+        // (3) client abia creat - sugestia de zona i-a fost pusa deja
+        // de upsertFleetClients.
         let assignedDriver = matched ? matched.assigned_driver_email : null;
         let assignmentOverride = false;
         if (hasOverride && effComune && driverByComune[effComune.toLowerCase()]) {
@@ -1580,6 +1755,83 @@ Deno.serve(async (req) => {
             assignmentOverride = true;
           }
         }
+
+        // Punctul de livrare, pentru zonele desenate pe harta.
+        let candidates: any[] = [];
+        if (zonePolygons.length) {
+          let lat: number | null = null;
+          let lon: number | null = null;
+          if (!hasOverride && matched && matched.lat != null && matched.lon != null) {
+            lat = Number(matched.lat);
+            lon = Number(matched.lon);
+          } else {
+            const key = geoPlaceKey(
+              hasOverride ? shipComune : fileComune,
+              (hasOverride ? r.ship_cap : r.cap) || '',
+              (hasOverride ? r.ship_province : r.province) || ''
+            );
+            const pt = geoPoints[key];
+            if (pt) { lat = pt.lat; lon = pt.lon; }
+          }
+          if (lat != null && lon != null && isFinite(lat) && isFinite(lon)) {
+            candidates = zonePolygons.filter((p: any) => pointInPolygon(lat as number, lon as number, p.polygon));
+          }
+        }
+
+        return { r, matched, existing, hasOverride, effComune, effAddress, effCap, effProvince, assignedDriver, assignmentOverride, candidates };
+      });
+
+      // Pasul 2: aplica zonele desenate. Un rand care cade intr-o
+      // singura zona pleaca direct la soferul ei. Cerut direct ("chiar
+      // daca se atinge sau suprapune de a unui alt sofer, ruta se face
+      // in mod inteligent calculanduse cum este mai bine pentru unul
+      // si pentru celalalt"): la suprapunerea a doua zone, randul
+      // pleaca la soferul cu cele MAI PUTINE opriri in acest borderou
+      // (echilibrare); la egalitate, castiga zona mai mica (mai
+      // specifica). Randul decis de o zona desenata primeste
+      // assignment_override - ramane FIX la acel sofer, chiar daca
+      // asignarea clientului se schimba ulterior, pana la o modificare
+      // facuta de administrator.
+      const stopsByDriver: Record<string, number> = {};
+      rowCalcs.forEach((c: any) => {
+        if (c.assignedDriver && !c.candidates.length) stopsByDriver[c.assignedDriver] = (stopsByDriver[c.assignedDriver] || 0) + 1;
+      });
+      const singleZoneRows = rowCalcs.filter((c: any) => new Set(c.candidates.map((p: any) => p.driver_email)).size === 1);
+      const overlapZoneRows = rowCalcs.filter((c: any) => new Set(c.candidates.map((p: any) => p.driver_email)).size > 1);
+      singleZoneRows.forEach((c: any) => {
+        const drv = c.candidates[0].driver_email;
+        c.assignedDriver = drv;
+        c.assignmentOverride = true;
+        stopsByDriver[drv] = (stopsByDriver[drv] || 0) + 1;
+      });
+      overlapZoneRows.forEach((c: any) => {
+        const areaByDriver: Record<string, number> = {};
+        c.candidates.forEach((p: any) => {
+          const area = polygonArea(p.polygon);
+          if (areaByDriver[p.driver_email] === undefined || area < areaByDriver[p.driver_email]) areaByDriver[p.driver_email] = area;
+        });
+        const drivers = Object.keys(areaByDriver).sort((a, b) => {
+          const diff = (stopsByDriver[a] || 0) - (stopsByDriver[b] || 0);
+          if (diff) return diff;
+          return areaByDriver[a] - areaByDriver[b];
+        });
+        const drv = drivers[0];
+        c.assignedDriver = drv;
+        c.assignmentOverride = true;
+        stopsByDriver[drv] = (stopsByDriver[drv] || 0) + 1;
+      });
+
+      const toUpsert = rowCalcs.map((c: any) => {
+        const r = c.r;
+        const matched = c.matched;
+        const existing = c.existing;
+        const hasOverride = c.hasOverride;
+        const effComune = c.effComune;
+        const effAddress = c.effAddress;
+        const effCap = c.effCap;
+        const effProvince = c.effProvince;
+        const assignedDriver = c.assignedDriver;
+        const assignmentOverride = c.assignmentOverride;
 
         const bolle = Array.isArray(r.bolle) && r.bolle.length ? r.bolle : null;
         const colliCount = Number(r.colli_count) || (bolle ? bolle.reduce((s: number, b: any) => s + (Number(b.colli) || 0), 0) : 0) || null;
