@@ -2321,6 +2321,24 @@ Deno.serve(async (req) => {
           }
           return { ...it, address: addressParts.length ? addressParts.join(', ') : null, client_lat: client ? client.lat : null, client_lon: client ? client.lon : null, client_phone: client ? client.phone : null, client_phone2: client ? client.phone2 : null, client_gate_code: client ? client.gate_code : null, client_call_before_min: client ? client.call_before_min : null, client_time_not_before: client ? client.time_not_before : null, client_time_by: client ? client.time_by : null };
         });
+      // Cerut direct ("clientii trebuie sa se puna corect pentru
+      // incarcare, omul nu trebuie sa caute cutia"): un rand fara
+      // coordonate memorate si a carui adresa (doar CAP + comuna) nu e
+      // gasita de telefon ramanea in afara Percorsului, deci Carico il
+      // punea la intamplare. Trimitem acum si pozitia oficiala a
+      // comunei de livrare (place_lat/place_lon, din tabelul ISTAT) -
+      // aplicatia o foloseste doar daca geocodarea adresei esueaza, ca
+      // fiecare oprire sa aiba un loc in ruta, deci o ordine corecta.
+      try {
+        const needPlace = itemsOut.filter((o: any) => (o.client_lat == null || o.client_lon == null) && o.delivery_comune);
+        if (needPlace.length) {
+          const g = await geocodePlacesDetailed(needPlace.map((o: any) => ({ comune: o.delivery_comune, cap: o.delivery_cap, province: o.delivery_province })), 25);
+          needPlace.forEach((o: any) => {
+            const pt = g.points[geoPlaceKey(o.delivery_comune || '', o.delivery_cap || '', o.delivery_province || '')];
+            if (pt) { o.place_lat = pt.lat; o.place_lon = pt.lon; }
+          });
+        }
+      } catch (_e) { /* fara pozitie de rezerva - comportamentul de pana acum */ }
       return json({ ok: true, items: itemsOut });
     }
 
