@@ -319,6 +319,18 @@
      verdele de accent, in perechea vizuala a butonului plin de sus. */
   .btn-outline { background: transparent; color: var(--accent); border: 1.5px solid var(--accent); }
   .btn-outline:hover { background: var(--accent-soft); }
+  /* Cerut direct ("trebuie sa fie o parte unde alegi toti soferii si
+     fiecare sa aiba culoarea sa... asa ca sa se inteleaga pana unde
+     este zona cui"): legenda de pe harta zonelor - cate o pastila
+     pentru fiecare sofer, cu bulina in culoarea zonelor lui; apasarea
+     pe pastila il si alege pentru desen. */
+  .zone-legend-chip {
+    display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px;
+    border-radius: 999px; border: 1.5px solid var(--line); background: var(--surface);
+    font-size: 12.5px; font-weight: 700; color: var(--ink); cursor: pointer;
+    font-family: 'Figtree', sans-serif;
+  }
+  .zone-legend-chip.on { border-color: var(--accent); background: var(--accent-soft); }
 
   /* ---------- Stats + table ---------- */
   /* REAL BUG, parte din acelasi raport: coloanele foloseau 1fr, care
@@ -1724,6 +1736,10 @@
     <button type="button" class="btn btn-ghost" id="zoneMapCancelDrawBtn" style="padding:9px 14px;font-size:13px;display:none;">Annulla disegno</button>
     <button type="button" class="btn btn-ghost" id="zoneMapCloseBtn" style="padding:9px 14px;font-size:13px;margin-left:auto;">Chiudi</button>
   </div>
+  <!-- Legenda sofer -> culoare (cerut direct): mereu vizibila peste
+       harta, ca sa se inteleaga dintr-o privire "pana unde este zona
+       cui"; pastila apasata alege soferul pentru desen. -->
+  <div id="zoneMapLegend" style="flex:none;display:none;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 12px;background:var(--surface);border-bottom:1px solid var(--line);"></div>
   <div id="zoneMapHint" style="flex:none;display:none;padding:8px 12px;font-size:12.5px;background:var(--accent-soft);color:var(--accent);font-weight:600;">
     Fai clic sulla mappa per posizionare i punti. Per chiudere la zona, torna al primo punto.
   </div>
@@ -4553,6 +4569,13 @@
     var zoneMapDrawPoints = [];
     var ZONE_MAP_COLORS = ['#4F7F33', '#3C8CE8', '#34A874', '#D9A441', '#9B59B6', '#E84393', '#16A2B8', '#7F8C8D'];
 
+    function zoneMapSyncLegend() {
+      var selVal = document.getElementById('zoneMapDriverSelect').value;
+      document.querySelectorAll('#zoneMapLegend .zone-legend-chip').forEach(function (c) {
+        c.classList.toggle('on', c.dataset.email === selVal);
+      });
+    }
+
     function zoneMapColorForDriver(email) {
       var emails = currentDrivers.map(function (d) { return d.account_email; });
       var idx = emails.indexOf(email);
@@ -4692,6 +4715,25 @@
         opt.textContent = d.nome || d.account_email;
         sel.appendChild(opt);
       });
+      // Legenda cu toti soferii, fiecare cu culoarea lui (cerut
+      // direct) - aceeasi functie de culoare ca poligoanele de pe
+      // harta, deci pastila si zona se potrivesc intotdeauna.
+      var legend = document.getElementById('zoneMapLegend');
+      legend.innerHTML = '';
+      currentDrivers.forEach(function (d) {
+        var chipEl = document.createElement('button');
+        chipEl.type = 'button';
+        chipEl.className = 'zone-legend-chip';
+        chipEl.dataset.email = d.account_email;
+        chipEl.innerHTML = '<span style="width:12px;height:12px;border-radius:50%;background:' + zoneMapColorForDriver(d.account_email) + ';flex:none;display:inline-block;"></span>' + esc(d.nome || d.account_email);
+        chipEl.addEventListener('click', function () {
+          document.getElementById('zoneMapDriverSelect').value = d.account_email;
+          zoneMapSyncLegend();
+        });
+        legend.appendChild(chipEl);
+      });
+      legend.style.display = currentDrivers.length ? 'flex' : 'none';
+      zoneMapSyncLegend();
       document.getElementById('zoneMapOverlay').style.display = 'flex';
       loadZonePolygons().then(function () {
         zoneMapInit();
@@ -4715,6 +4757,7 @@
       if (zoneMap) zoneMap.getCanvas().style.cursor = 'crosshair';
     });
     document.getElementById('zoneMapCancelDrawBtn').addEventListener('click', zoneMapStopDrawing);
+    document.getElementById('zoneMapDriverSelect').addEventListener('change', zoneMapSyncLegend);
 
 
     document.getElementById('teamAddBtn').addEventListener('click', function () {
