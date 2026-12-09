@@ -1691,14 +1691,37 @@ Deno.serve(async (req) => {
       return { data: data || [], error, added, updated };
     }
 
+    // Cerut direct ("sa se poata pune sau adresa sau coordonatele, cu bifa;
+    // se ia in considerare doar ce e bifat"): position_mode 'coords' =
+    // itinerarul foloseste lat/lon puse de administrator (coords_precise
+    // true); 'address' = coordonatele se sterg si pozitia se recalculeaza
+    // din adresa (coords_precise false). Fara position_mode: nu se atinge.
+    const positionUpdates = (b: any): { ok: boolean; updates: Record<string, any>; error?: string } => {
+      const mode = (b && b.position_mode) || '';
+      if (mode === 'coords') {
+        const lat = Number(b.lat), lon = Number(b.lon);
+        if (!isFinite(lat) || !isFinite(lon) || lat < 35 || lat > 48 || lon < 6 || lon > 19) {
+          return { ok: false, updates: {}, error: 'coordinate non valide (Italia: lat 35-48, lon 6-19)' };
+        }
+        return { ok: true, updates: { lat, lon, coords_precise: true } };
+      }
+      if (mode === 'address') return { ok: true, updates: { lat: null, lon: null, coords_precise: false } };
+      return { ok: true, updates: {} };
+    };
+
     if (action === 'fleet_add_client') {
       const resolved = await requireFleet(body.slug, body.password, 'owner');
       if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
       const name = (body.name || '').trim();
       if (!name) return json({ error: 'name obbligatorio' }, 400);
       const manualDriverEmail = (body.assigned_driver_email || '').trim().toLowerCase() || null;
+      const pos0 = positionUpdates(body);
+      if (!pos0.ok) return json({ error: pos0.error }, 400);
       const { data, error } = await upsertFleetClients(resolved.fleet.id, [body], { assigned_driver_email: manualDriverEmail });
       if (error) return json({ error: error.message }, 500);
+      if (Object.keys(pos0.updates).length && data && data[0] && data[0].id) {
+        await supabase.from('fleet_clients').update(pos0.updates).eq('id', data[0].id).eq('fleet_id', resolved.fleet.id);
+      }
       try { await applyZonesForFleet(resolved.fleet.id); } catch (_e) { /* nu blocheaza actiunea principala */ }
       return json({ ok: true, client: data[0] });
     }
@@ -1730,6 +1753,9 @@ Deno.serve(async (req) => {
         if (body[f] !== undefined) updates[f] = (body[f] || '').toString().trim() || null;
       });
       if (body.note !== undefined) updates.note = (body.note || '').toString().slice(0, 500) || null;
+      const pos1 = positionUpdates(body);
+      if (!pos1.ok) return json({ error: pos1.error }, 400);
+      Object.assign(updates, pos1.updates);
       if (body.call_before_min !== undefined) {
         const n = Number(body.call_before_min);
         updates.call_before_min = (body.call_before_min === '' || body.call_before_min === null || !isFinite(n)) ? null : n;
