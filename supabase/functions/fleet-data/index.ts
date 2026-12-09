@@ -1475,11 +1475,11 @@ Deno.serve(async (req) => {
       const zonePolygons = (polyRows || []).filter((p: any) => Array.isArray(p.polygon) && p.polygon.length >= 3);
       const todayRome = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
       const { data: clients, error: cErr } = await supabase.from('fleet_clients')
-        .select('id, comune, city, cap, province, lat, lon, assigned_driver_email, assignment_source')
+        .select('id, client_code, comune, city, cap, province, lat, lon, assigned_driver_email, assignment_source')
         .eq('fleet_id', fleetId).range(0, 9999);
       if (cErr) return { error: cErr.message };
       const { data: items, error: iErr } = await supabase.from('fleet_delivery_items')
-        .select('id, delivery_comune, delivery_cap, delivery_province, assigned_driver_email, assignment_override')
+        .select('id, client_code, delivery_comune, delivery_cap, delivery_province, assigned_driver_email, assignment_override')
         .eq('fleet_id', fleetId).eq('status', 'pending').gte('delivery_date', todayRome).range(0, 9999);
       if (iErr) return { error: iErr.message };
 
@@ -1551,6 +1551,30 @@ Deno.serve(async (req) => {
         itemStops[drv] = (itemStops[drv] || 0) + 1;
         (itemsToDriver[drv] = itemsToDriver[drv] || []).push(i.id);
       });
+      // Cerut direct ("la soferi sa se adauge doar clientii care intra
+      // in zona marcata, cu adresa corecta"): o livrare care a ajuns la
+      // un sofer DOAR pentru ca sediul clientului e in zona lui, dar al
+      // carei loc de livrare nu e in nicio zona desenata, nu ramane la
+      // el - revine la "Da assegnare" pana o prinde o zona. Livrarile
+      // alese explicit (assignment_override) si clientii manuali nu se ating.
+      const clientByCodeZ: Record<string, any> = {};
+      (clients || []).forEach((c: any) => { if (c.client_code) clientByCodeZ[String(c.client_code).trim().toLowerCase()] = c; });
+      const itemsToClear: string[] = [];
+      if (zonePolygons.length) {
+        (items || []).filter((i: any) => i.assigned_driver_email && !i.assignment_override).forEach((i: any) => {
+          const cl = clientByCodeZ[String(i.client_code || '').trim().toLowerCase()];
+          if (!cl || cl.assignment_source !== 'zone_map') return;
+          const pt = pointFor(itemPlace(i));
+          if (!pt) return;
+          if (!zonePolygons.some((p: any) => pointInPolygon(pt.lat, pt.lon, p.polygon))) itemsToClear.push(i.id);
+        });
+      }
+      for (let i = 0; i < itemsToClear.length; i += 100) {
+        const { error } = await supabase.from('fleet_delivery_items')
+          .update({ assigned_driver_email: null, updated_at: now })
+          .eq('fleet_id', fleetId).in('id', itemsToClear.slice(i, i + 100));
+        if (error) return { error: error.message };
+      }
       let itemsAssigned = 0;
       for (const [drv, ids] of Object.entries(itemsToDriver)) {
         for (let i = 0; i < ids.length; i += 100) {
@@ -1561,7 +1585,7 @@ Deno.serve(async (req) => {
         }
         itemsAssigned += ids.length;
       }
-      return { ok: true, clients_assigned: clientsAssigned, clients_unassigned: clientsToUnassign.length, items_assigned: itemsAssigned, remaining: geo.remaining, unresolved, geo_error: !!geo.geo_error };
+      return { ok: true, clients_assigned: clientsAssigned, clients_unassigned: clientsToUnassign.length, items_assigned: itemsAssigned, items_cleared: itemsToClear.length, remaining: geo.remaining, unresolved, geo_error: !!geo.geo_error };
     }
 
     if (action === 'fleet_apply_zone_polygons') {
@@ -1791,7 +1815,7 @@ Deno.serve(async (req) => {
       if (!deliveryDate) return json({ error: 'delivery_date mancante' }, 400);
       if (!rows.length) return json({ error: 'nessuna riga da importare' }, 400);
 
-      const { data: clients } = await supabase.from('fleet_clients').select('id, name, client_code, assigned_driver_email, comune, lat, lon, phone').eq('fleet_id', resolved.fleet.id);
+      const { data: clients } = await supabase.from('fleet_clients').select('id, name, client_code, assigned_driver_email, assignment_source, comune, lat, lon, phone').eq('fleet_id', resolved.fleet.id);
       const clientByName: Record<string, any> = {};
       const clientByCode: Record<string, any> = {};
       (clients || []).forEach((cl: any) => {
@@ -1950,6 +1974,7 @@ Deno.serve(async (req) => {
 
         // Punctul de livrare, pentru zonele desenate pe harta.
         let candidates: any[] = [];
+        let pointResolved = false;
         if (zonePolygons.length) {
           let lat: number | null = null;
           let lon: number | null = null;
@@ -1966,8 +1991,15 @@ Deno.serve(async (req) => {
             if (pt) { lat = pt.lat; lon = pt.lon; }
           }
           if (lat != null && lon != null && isFinite(lat) && isFinite(lon)) {
+            pointResolved = true;
             candidates = zonePolygons.filter((p: any) => pointInPolygon(lat as number, lon as number, p.polygon));
           }
+        }
+        // Livrare in afara oricarei zone desenate, iar clientul e la
+        // acest sofer doar prin zona (nu ales manual): nu ramane la el.
+        if (zonePolygons.length && pointResolved && !candidates.length && !assignmentOverride
+            && matched && matched.assignment_source === 'zone_map') {
+          assignedDriver = null;
         }
 
         return { r, matched, existing, hasOverride, effComune, effAddress, effCap, effProvince, assignedDriver, assignmentOverride, candidates };
