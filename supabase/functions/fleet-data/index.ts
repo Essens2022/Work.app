@@ -345,6 +345,25 @@ Deno.serve(async (req) => {
       return json({ ok: true, fleet: { id: resolved.fleet.id, name: resolved.fleet.name, slug: resolved.fleet.slug }, role: resolved.role });
     }
 
+    // O singura fisa de client pentru sofer si administrare: cand soferul
+    // schimba coordonatele sau telefonul, modificarea se aplica IMEDIAT
+    // (soferul lucreaza fara asteptare), iar aici se pastreaza valorile
+    // vechi si noi ca administratorul sa o poata CONFIRMA sau ANULA.
+    async function logClientChange(fleetId: string, clientId: string, source: 'driver' | 'admin', byEmail: string, oldRow: Record<string, any>, newVals: Record<string, any>) {
+      try {
+        const oldVals: Record<string, any> = {};
+        const changed: Record<string, any> = {};
+        for (const k of Object.keys(newVals)) {
+          const a = oldRow ? oldRow[k] : null;
+          const b = newVals[k];
+          const same = (a === null || a === undefined || a === '') ? (b === null || b === undefined || b === '') : (a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-7));
+          if (!same) { oldVals[k] = a === undefined ? null : a; changed[k] = b === undefined ? null : b; }
+        }
+        if (!Object.keys(changed).length) return;
+        await supabase.from('fleet_client_changes').insert({ fleet_id: fleetId, client_id: clientId, source, by_email: byEmail, old_values: oldVals, new_values: changed });
+      } catch (_e) { /* jurnalul nu trebuie sa blocheze salvarea */ }
+    }
+
     async function requireFleet(slug: string, password: string, requiredRole?: 'owner') {
       const resolved = await resolveLogin(slug, password || '');
       if (resolved && ((resolved as any).rateLimited || (resolved as any).disabled)) return null;
@@ -1284,6 +1303,44 @@ Deno.serve(async (req) => {
       const { data, error } = await supabase.from('fleet_clients').select('*').eq('fleet_id', resolved.fleet.id).order('name');
       if (error) return json({ error: error.message }, 500);
       return json({ ok: true, clients: data || [] });
+    }
+
+    // Modificarile facute de soferi pe fisele clientilor, de confirmat.
+    if (action === 'fleet_list_client_changes') {
+      const resolved = await requireFleet(body.slug, body.password);
+      if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
+      const { data, error } = await supabase.from('fleet_client_changes')
+        .select('id, client_id, source, by_email, old_values, new_values, created_at, fleet_clients(name, client_code)')
+        .eq('fleet_id', resolved.fleet.id).eq('status', 'pending').eq('source', 'driver')
+        .order('created_at', { ascending: false }).limit(200);
+      if (error) return json({ error: error.message }, 500);
+      return json({ ok: true, changes: data || [] });
+    }
+
+    if (action === 'fleet_resolve_client_change') {
+      const resolved = await requireFleet(body.slug, body.password, 'owner');
+      if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
+      const ids: string[] = Array.isArray(body.ids) ? body.ids.filter((x: any) => typeof x === 'string').slice(0, 200) : (body.id ? [String(body.id)] : []);
+      const decision = body.decision === 'revert' ? 'revert' : 'confirm';
+      if (!ids.length) return json({ error: 'id mancante' }, 400);
+      const { data: rows, error: e1 } = await supabase.from('fleet_client_changes').select('*').in('id', ids).eq('fleet_id', resolved.fleet.id).eq('status', 'pending');
+      if (e1) return json({ error: e1.message }, 500);
+      let done = 0;
+      for (const r of (rows || [])) {
+        if (decision === 'revert') {
+          const back: Record<string, any> = { updated_at: new Date().toISOString() };
+          for (const k of Object.keys(r.old_values || {})) {
+            if (['lat', 'lon', 'phone', 'phone2'].includes(k)) back[k] = r.old_values[k];
+          }
+          if ('lat' in (r.old_values || {}) || 'lon' in (r.old_values || {})) back.geocoded_label = null;
+          const { error: e2 } = await supabase.from('fleet_clients').update(back).eq('id', r.client_id).eq('fleet_id', resolved.fleet.id);
+          if (e2) return json({ error: e2.message }, 500);
+        }
+        const { error: e3 } = await supabase.from('fleet_client_changes').update({ status: decision === 'revert' ? 'reverted' : 'confirmed', resolved_at: new Date().toISOString() }).eq('id', r.id);
+        if (e3) return json({ error: e3.message }, 500);
+        done++;
+      }
+      return json({ ok: true, resolved: done });
     }
 
     if (action === 'fleet_list_zone_rules') {
@@ -2443,6 +2500,8 @@ Deno.serve(async (req) => {
       if (!accountEmail || !clientId || !isFinite(lat) || !isFinite(lon)) return json({ ok: false });
       const { data: link } = await supabase.from('fleet_drivers').select('fleet_id').eq('account_email', accountEmail).is('left_at', null).maybeSingle();
       if (!link) return json({ ok: false, reason: 'not_found' });
+      const { data: oldCoordRow } = await supabase.from('fleet_clients').select('lat, lon').eq('id', clientId).eq('fleet_id', link.fleet_id).maybeSingle();
+      if (oldCoordRow) await logClientChange(link.fleet_id, clientId, 'driver', accountEmail, oldCoordRow, { lat, lon });
       const { error } = await supabase.from('fleet_clients').update({ lat, lon, geocoded_label: (body.label || '').toString().slice(0, 300) || null }).eq('id', clientId).eq('fleet_id', link.fleet_id);
       if (error) return json({ error: error.message }, 500);
       return json({ ok: true });
@@ -2467,6 +2526,8 @@ Deno.serve(async (req) => {
         phone2: (body.telefono2 || '').toString().trim() || null,
         updated_at: new Date().toISOString(),
       };
+      const { data: oldPhoneRow } = await supabase.from('fleet_clients').select('phone, phone2').eq('id', clientId).eq('fleet_id', link.fleet_id).maybeSingle();
+      if (oldPhoneRow) await logClientChange(link.fleet_id, clientId, 'driver', accountEmail, oldPhoneRow, { phone: updates.phone, phone2: updates.phone2 });
       const { error } = await supabase.from('fleet_clients').update(updates).eq('id', clientId).eq('fleet_id', link.fleet_id);
       if (error) return json({ error: error.message }, 500);
       return json({ ok: true });
