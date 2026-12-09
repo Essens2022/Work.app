@@ -176,6 +176,18 @@
     position: sticky; top: 0; z-index: 10; background: var(--bg); padding: 30px 40px 20px; margin: 0 0 8px;
     max-width: 1600px; margin-left: auto; margin-right: auto;
   }
+  /* Cerut direct ("pagina de administrare sa se adapteze bine la
+     calculator, deoarece sunt chestii care se suprapun"): butoanele
+     fixe din coltul din dreapta sus (clopotel/tema, lipite de marginea
+     ecranului) pluteau PESTE butoanele proprii ale paginii (Nuovo
+     cliente, Carica documento...) pe ecranele de laptop, unde antetul
+     centrat ajunge pana aproape de margine. Antetul isi rezerva acum
+     exact spatiul lor in dreapta - doar in intervalul de latimi unde
+     chiar se puteau atinge; pe ecrane foarte late marginea libera e
+     oricum mai mare decat ele. */
+  @media (min-width: 861px) and (max-width: 1880px) {
+    .topline { padding-right: 150px; }
+  }
   /* Cerut direct ("trebuie de ridicat mai sus pagina, chiar si
      meniul... acum e un spatiu foarte mult"): titlul "Annunci" e
      singurul lucru din acest antet - fara subtitlu, fara butoane
@@ -1665,6 +1677,34 @@
       <label>Telefono (opzionale)</label>
       <input type="text" id="clientPhoneInput">
     </div>
+    <!-- Cerut direct ("soferul... are posibilitatea acolo sa adauge mai
+         multe date, cum ar fi parola, orarii si alte lucruri. Ar fi
+         bine ca sa adaugam si aici"): exact campurile din aplicatia
+         soferului (telefon 2, codice cancello, suna inainte, ferestre
+         orare), acum si pe fisa centrala - si ajung automat la sofer
+         odata cu consegna. -->
+    <div class="field">
+      <label>Telefono 2 (opzionale)</label>
+      <input type="text" id="clientPhone2Input">
+    </div>
+    <div class="field">
+      <label>Codice cancello / citofono (opzionale)</label>
+      <input type="text" id="clientGateCodeInput" placeholder="Es. 4821#">
+    </div>
+    <div class="field">
+      <label>Chiama prima di arrivare (minuti, opzionale)</label>
+      <input type="number" min="0" id="clientCallBeforeInput" placeholder="Es. 10">
+    </div>
+    <div style="display:flex;gap:10px;">
+      <div class="field" style="flex:1;">
+        <label>Non prima delle (opzionale)</label>
+        <input type="time" id="clientTimeNotBeforeInput">
+      </div>
+      <div class="field" style="flex:1;">
+        <label>Entro le (opzionale)</label>
+        <input type="time" id="clientTimeByInput">
+      </div>
+    </div>
     <div class="field">
       <label>Autista assegnato</label>
       <select id="clientDriverInput">
@@ -1741,7 +1781,7 @@
        cui"; pastila apasata alege soferul pentru desen. -->
   <div id="zoneMapLegend" style="flex:none;display:none;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 12px;background:var(--surface);border-bottom:1px solid var(--line);"></div>
   <div id="zoneMapHint" style="flex:none;display:none;padding:8px 12px;font-size:12.5px;background:var(--accent-soft);color:var(--accent);font-weight:600;">
-    Fai clic sulla mappa per posizionare i punti. Per chiudere la zona, torna al primo punto.
+    Fai clic sulla mappa per posizionare i punti. Quando hai almeno 3 punti, premi il segno ✓ verde sul primo punto per chiudere la zona.
   </div>
   <div id="zoneMapEl" style="flex:1;min-height:0;"></div>
 </div>
@@ -3991,6 +4031,21 @@
       return '<span class="chip">Non assegnato</span>';
     }
 
+    // Cerut direct: telefonul (apasabil, suna direct), codice cancello
+    // si ferestrele orare se vad direct pe cardul clientului - nu doar
+    // ingropat in formularul de modifica.
+    function clientInfoLine(c) {
+      var bits = [];
+      if (c.phone) bits.push('<a href="tel:' + esc(c.phone) + '" style="color:var(--accent);font-weight:700;text-decoration:none;">\u260E ' + esc(c.phone) + '</a>');
+      if (c.phone2) bits.push('<a href="tel:' + esc(c.phone2) + '" style="color:var(--accent);font-weight:700;text-decoration:none;">\u260E ' + esc(c.phone2) + '</a>');
+      if (c.gate_code) bits.push('<span>\uD83D\uDD11 ' + esc(c.gate_code) + '</span>');
+      if (c.time_not_before) bits.push('<span>\u23F1 dalle ' + esc(c.time_not_before) + '</span>');
+      if (c.time_by) bits.push('<span>\u23F1 entro ' + esc(c.time_by) + '</span>');
+      if (c.call_before_min) bits.push('<span>chiama ' + Number(c.call_before_min) + ' min prima</span>');
+      if (!bits.length) return '';
+      return '<div style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;color:var(--ink-soft);margin-top:6px;">' + bits.join('') + '</div>';
+    }
+
     function renderClients(clients) {
       var el = document.getElementById('clientsList');
       var q = (document.getElementById('clientSearchInput').value || '').trim().toLowerCase();
@@ -4006,6 +4061,7 @@
           '<div class="vehicle-card-main">' +
             '<div class="vehicle-card-title-row"><span class="vehicle-card-targa">' + esc(c.name) + '</span><span class="vehicle-card-driver">' + esc(c.comune || c.city || '') + '</span></div>' +
             '<div style="display:flex;align-items:center;gap:8px;margin-top:5px;">' + assignmentBadge(c) + '<span style="font-size:12.5px;color:var(--ink-soft);">' + esc(driverLabel) + '</span></div>' +
+            clientInfoLine(c) +
           '</div>' +
           '<div class="vehicle-card-actions owner-only">' +
             '<button class="vehicle-edit-btn" data-id="' + esc(c.id) + '" aria-label="Modifica" title="Modifica"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>' +
@@ -4248,6 +4304,11 @@
       document.getElementById('clientCityInput').value = client && client.city ? client.city : '';
       document.getElementById('clientCapInput').value = client && client.cap ? client.cap : '';
       document.getElementById('clientPhoneInput').value = client && client.phone ? client.phone : '';
+      document.getElementById('clientPhone2Input').value = client && client.phone2 ? client.phone2 : '';
+      document.getElementById('clientGateCodeInput').value = client && client.gate_code ? client.gate_code : '';
+      document.getElementById('clientCallBeforeInput').value = client && client.call_before_min != null ? client.call_before_min : '';
+      document.getElementById('clientTimeNotBeforeInput').value = client && client.time_not_before ? client.time_not_before : '';
+      document.getElementById('clientTimeByInput').value = client && client.time_by ? client.time_by : '';
       document.getElementById('clientNoteInput').value = client && client.note ? client.note : '';
       fillDriverSelect(document.getElementById('clientDriverInput'), client ? client.assigned_driver_email : '');
       document.getElementById('clientModalError').textContent = '';
@@ -4442,6 +4503,11 @@
         city: document.getElementById('clientCityInput').value,
         cap: document.getElementById('clientCapInput').value,
         phone: document.getElementById('clientPhoneInput').value,
+        phone2: document.getElementById('clientPhone2Input').value,
+        gate_code: document.getElementById('clientGateCodeInput').value,
+        call_before_min: document.getElementById('clientCallBeforeInput').value,
+        time_not_before: document.getElementById('clientTimeNotBeforeInput').value,
+        time_by: document.getElementById('clientTimeByInput').value,
         note: document.getElementById('clientNoteInput').value,
         assigned_driver_email: document.getElementById('clientDriverInput').value,
       };
@@ -4620,6 +4686,7 @@
       zoneMapDrawing = false;
       zoneMapDrawPoints = [];
       zoneMapRenderDraft();
+      zoneMapUpdateCloseDot();
       document.getElementById('zoneMapHint').style.display = 'none';
       document.getElementById('zoneMapCancelDrawBtn').style.display = 'none';
       document.getElementById('zoneMapDrawBtn').style.display = '';
@@ -4637,9 +4704,27 @@
       // nu le ajusteaza, nici daca ating sau se suprapun cu zona
       // altui sofer (suprapunerea se rezolva la import, echilibrat).
       call({ action: 'fleet_save_zone_polygon', slug: slug, password: password, driver_email: driverEmail, polygon: points }).then(function (res) {
-        if (!res.ok) { alert(res.error || 'Impossibile salvare la zona.'); return; }
+        if (!res.ok) { alert('Zona NON salvata: ' + (res.error || 'errore sconosciuto') + '. Riprova.'); return; }
         loadZonePolygons().then(zoneMapRenderPolygons);
       });
+    }
+
+    // Raportat direct ("cand ma intorc sa testez pe primul punct, mi
+    // se dezbate altotul. El ar trebui ca la idealista... primul punct
+    // ar trebui sa aiba ca un buton de ok, o bifa"): inchiderea cerea
+    // un clic EXACT pe primul punct (14px) - usor de ratat, si fiecare
+    // ratare adauga inca un punct peste el. Acum primul punct devine un
+    // BUTON adevarat, mare, cu bifa verde, care pluteste pe harta exact
+    // deasupra lui (urmareste si mutarea/zoom-ul hartii) - apesi pe el
+    // si lantul se inchide, aia e zona.
+    var zoneMapCloseDotEl = null;
+    function zoneMapUpdateCloseDot() {
+      if (!zoneMapCloseDotEl) return;
+      if (!zoneMap || !zoneMapDrawing || zoneMapDrawPoints.length < 3) { zoneMapCloseDotEl.style.display = 'none'; return; }
+      var px = zoneMap.project({ lng: zoneMapDrawPoints[0][0], lat: zoneMapDrawPoints[0][1] });
+      zoneMapCloseDotEl.style.left = px.x + 'px';
+      zoneMapCloseDotEl.style.top = px.y + 'px';
+      zoneMapCloseDotEl.style.display = 'flex';
     }
 
     function zoneMapFitToContent() {
@@ -4667,6 +4752,17 @@
         zoom: 8,
         attributionControl: { compact: true },
       });
+      zoneMapCloseDotEl = document.createElement('button');
+      zoneMapCloseDotEl.type = 'button';
+      zoneMapCloseDotEl.setAttribute('aria-label', 'Chiudi la zona');
+      zoneMapCloseDotEl.style.cssText = 'position:absolute;z-index:5;width:36px;height:36px;border-radius:50%;background:#FFFFFF;border:3px solid #4C9A2A;color:#4C9A2A;font-size:19px;font-weight:800;display:none;align-items:center;justify-content:center;transform:translate(-50%,-50%);cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.35);padding:0;line-height:1;';
+      zoneMapCloseDotEl.textContent = '\u2713';
+      zoneMapCloseDotEl.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (zoneMapDrawing && zoneMapDrawPoints.length >= 3) zoneMapFinishPolygon();
+      });
+      document.getElementById('zoneMapEl').appendChild(zoneMapCloseDotEl);
+      zoneMap.on('move', zoneMapUpdateCloseDot);
       zoneMap.on('load', function () {
         zoneMap.addSource('zone-polys', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
         zoneMap.addLayer({ id: 'zone-polys-fill', type: 'fill', source: 'zone-polys', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.25 } });
@@ -4687,10 +4783,11 @@
         if (zoneMapDrawPoints.length >= 3) {
           var firstPx = zoneMap.project({ lng: zoneMapDrawPoints[0][0], lat: zoneMapDrawPoints[0][1] });
           var dx = firstPx.x - e.point.x, dy = firstPx.y - e.point.y;
-          if (Math.sqrt(dx * dx + dy * dy) < 14) { zoneMapFinishPolygon(); return; }
+          if (Math.sqrt(dx * dx + dy * dy) < 22) { zoneMapFinishPolygon(); return; }
         }
         zoneMapDrawPoints.push([e.lngLat.lng, e.lngLat.lat]);
         zoneMapRenderDraft();
+        zoneMapUpdateCloseDot();
       });
       // Atingere pe o zona existenta (cand NU desenezi): stergere, cu
       // confirmare - la fel ca la regulile pe comune.
@@ -5171,6 +5268,7 @@
       n_colli: 'colli',
       indsp0: 'ship_addr0', indsp1: 'ship_addr1', indsp2: 'ship_addr2',
       locsp: 'ship_comune', provsp: 'ship_province', capsp: 'ship_cap',
+      telefono: 'phone', tel: 'phone', cellulare: 'phone', cell: 'phone', num_tel: 'phone', tel_cliente: 'phone', telefono_cliente: 'phone',
     };
     var BORDEROLO_IGNORED_HINTS = ['vettore', 'cod_cons', 'descr_cons', 'tipo_doc', 'data_doc', 'ritiro', 'tipo_colli', 'valore', 'spedizione', 'reparto'];
     var BORDEROLO_FIELD_HINTS = {
@@ -5182,6 +5280,7 @@
       province: ['provincia'],
       colli: ['colli'],
       merchandise_note: ['merce', 'marca', 'note', 'descrizione'],
+      phone: ['telefono', 'cellulare'],
     };
     function guessBorderoloField(header) {
       var h = (header || '').toString().trim().toLowerCase();
@@ -5213,6 +5312,7 @@
           groups[key] = {
             client_name: r.client_name.trim(),
             client_code: (r.client_code || '').trim(),
+            phone: (r.phone || '').toString().trim(),
             address: (r.address || '').trim(),
             comune: (r.comune || '').trim(),
             cap: (r.cap || '').trim(),
@@ -5234,6 +5334,7 @@
         g.colli_count += colli;
         // Daca abia acest rand aduce locul de livrare (primul era gol),
         // il pastram - acelasi client, aceeasi oprire.
+        if (!g.phone && (r.phone || '').toString().trim()) g.phone = (r.phone || '').toString().trim();
         if (!g.ship_comune && (r.ship_comune || '').trim()) {
           var sp = [r.ship_addr0, r.ship_addr1, r.ship_addr2].map(function (p) { return (p || '').trim(); }).filter(Boolean);
           g.ship_address = sp.join(', ');
