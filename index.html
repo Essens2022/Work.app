@@ -404,6 +404,12 @@
      scade doar cele 18px in plus).
   */
   body.consegne-oggi-active main{padding-top:var(--topbar-h, 70px);}
+  /* Cerut direct ("spatiul gol dintre bara si cifre"): #presence-diagnostic
+     e un element static de 19px aflat inaintea lui main, acoperit de
+     bara fixa - dar impinge main in jos cu 19px. Aici, unde padding-ul
+     de sus a fost redus la inaltimea barei, ramanea un gol vizibil intre
+     bara si cifre. Ascuns doar pe acest ecran, fara alte efecte. */
+  body.consegne-oggi-active #presence-diagnostic{display:none;}
   /* Cerut direct, gasit din captura reala trimisa de sofer: acelasi
      antet permanent (aici, sus) exista si la Carico, exact ca
      .bottomnav jos - fara aceasta regula, bara proprie a Carico
