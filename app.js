@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v685"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v686"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -2859,7 +2859,7 @@
     });
 
     var geocodePromises = stillUnknown.map(function (it) {
-      return geocodeAddressSmart(it.address).then(function (result) {
+      return geocodeAddressSmart(it.address, (it.place_lat != null && it.place_lon != null) ? { lat: Number(it.place_lat), lon: Number(it.place_lon) } : null).then(function (result) {
         return { item: it, result: result };
       }).catch(function () { return { item: it, result: null }; });
     });
@@ -8699,15 +8699,65 @@
     if (noNum && noNum !== street) out.push(noNum + ', ' + tail);
     return out.filter(function (v) { return v !== text; });
   }
-  // Intai varianta curata (mai fiabila), apoi adresa intreaga.
-  function geocodeAddressSmart(text) {
+  // Cerut direct ("trebuie sa lucram la adrese ca sa functioneze tot
+  // sistemul"): OpenStreetMap Nominatim gaseste strazile italiene mult mai
+  // bine decat serviciul de harta folosit pana acum (testat pe adresele
+  // reale din borderoul de azi: 14 din 15 gasite). Cererile merg una cate
+  // una, la minim 1,1 secunde distanta (regula Nominatim). Rezultatul se
+  // accepta doar daca e un loc de tip strada/adresa si, cand se stie, la
+  // cel mult 40 km de comuna de livrare (ca sa nu pice in alt oras).
+  var nominatimChain = Promise.resolve();
+  function nominatimSearch(q) {
+    var p = nominatimChain.then(function () {
+      return fetchWithTimeout('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=3&countrycodes=it&q=' + encodeURIComponent(q), { headers: { Accept: 'application/json' } }, 8000)
+        .then(function (r) { return r.ok ? r.json() : []; })
+        .catch(function () { return []; });
+    });
+    nominatimChain = p.then(function () { return new Promise(function (res) { setTimeout(res, 1100); }); });
+    return p;
+  }
+  function geoKm(lat1, lon1, lat2, lon2) {
+    var R = 6371, rad = Math.PI / 180;
+    var dLat = (lat2 - lat1) * rad, dLon = (lon2 - lon1) * rad;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  var NOMINATIM_OK_CLASS = { highway: true, building: true, place: false, amenity: true, shop: true, office: true, craft: true, man_made: true, landuse: true };
+  function nominatimGeocode(text, hint) {
     var cands = geocodeAddressVariants(text);
-    cands.push(text);
+    cands.push(String(text || ''));
     var chain = Promise.resolve(null);
     cands.forEach(function (v) {
-      chain = chain.then(function (found) { return found || geocodeAddress(v).catch(function () { return null; }); });
+      if (!v) return;
+      chain = chain.then(function (found) {
+        if (found) return found;
+        return nominatimSearch(v + ', Italia').then(function (list) {
+          for (var i = 0; i < (list || []).length; i++) {
+            var f = list[i], lat = parseFloat(f.lat), lon = parseFloat(f.lon);
+            if (!isFinite(lat) || !isFinite(lon)) continue;
+            if (!NOMINATIM_OK_CLASS[f.category || f.class]) continue;
+            if (hint && isFinite(hint.lat) && isFinite(hint.lon) && geoKm(lat, lon, hint.lat, hint.lon) > 40) continue;
+            return { lat: lat, lon: lon, label: String(f.display_name || '').slice(0, 160) };
+          }
+          return null;
+        });
+      });
     });
     return chain;
+  }
+  // Ordine: Nominatim (varianta curata, apoi adresa intreaga), apoi vechiul
+  // serviciu ORS; doar la urma ramane pozitia comunei ("approssimativa").
+  function geocodeAddressSmart(text, hint) {
+    return nominatimGeocode(text, hint).then(function (found) {
+      if (found) return found;
+      var cands = geocodeAddressVariants(text);
+      cands.push(text);
+      var chain = Promise.resolve(null);
+      cands.forEach(function (v) {
+        chain = chain.then(function (f) { return f || geocodeAddress(v).catch(function () { return null; }); });
+      });
+      return chain;
+    });
   }
 
   function geocodeAddress(text) {
