@@ -1601,7 +1601,7 @@
 
 <!-- MODAL: clienti unui singur autist, cu mod de selectie explicit -->
 <div class="modal-backdrop" id="driverClientsModalBackdrop">
-  <div class="modal" style="max-width:520px;display:flex;flex-direction:column;max-height:min(80vh,640px);padding:0;overflow:hidden;">
+  <div class="modal" style="width:min(980px,96vw);max-width:none;display:flex;flex-direction:column;height:min(92vh,900px);max-height:92vh;padding:0;overflow:hidden;">
     <div style="display:flex;align-items:center;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line);">
       <div id="driverClientsAvatar" style="width:34px;height:34px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;flex:none;"></div>
       <b id="driverClientsName" style="font-size:15px;"></b>
@@ -1613,10 +1613,16 @@
          fara nicio bifa vizibila, o atingere pe un rand nu selecteaza
          nimic din greseala. Doar dupa apasarea "Seleziona" apar
          bifele si devine posibila alegerea mai multor clienti odata. -->
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 20px;border-bottom:1px solid var(--line);">
-      <span id="driverClientsSelHint" style="color:var(--ink-soft);font-size:12.5px;">Tocca un cliente per i dettagli</span>
-      <button type="button" id="driverClientsSelToggle" class="btn btn-ghost" style="padding:8px 13px;font-size:12.5px;">Seleziona</button>
-      <button type="button" id="driverClientsRemoveBtn" class="btn btn-accent" style="padding:8px 13px;font-size:12.5px;display:none;background:#D64545;">Rimuovi selezionati</button>
+    <div style="padding:12px 20px 0;">
+      <input type="search" id="driverClientsSearch" placeholder="Cerca cliente o comune…" autocomplete="off" style="width:100%;box-sizing:border-box;padding:12px 14px;font-size:15px;border:1.5px solid var(--line);border-radius:12px;background:var(--surface-2);color:var(--ink);">
+    </div>
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 20px;border-bottom:1px solid var(--line);">
+      <span id="driverClientsSelHint" style="color:var(--ink-soft);font-size:12.5px;">Tocca “Seleziona” per scegliere più clienti e spostarli a un altro autista</span>
+      <button type="button" id="driverClientsSelToggle" class="btn btn-ghost" style="padding:9px 14px;font-size:13px;margin-left:auto;">Seleziona</button>
+      <button type="button" id="driverClientsSelAll" class="btn btn-ghost" style="padding:9px 14px;font-size:13px;display:none;">Tutti</button>
+      <select id="driverClientsMoveSel" style="display:none;padding:9px 10px;font-size:13px;border:1.5px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);max-width:200px;"></select>
+      <button type="button" id="driverClientsMoveBtn" class="btn btn-accent" style="padding:9px 14px;font-size:13px;display:none;font-weight:800;">Assegna</button>
+      <button type="button" id="driverClientsRemoveBtn" class="btn btn-accent" style="padding:9px 14px;font-size:13px;display:none;background:#D64545;">Rimuovi selezionati</button>
     </div>
     <div id="driverClientsListBody" style="overflow-y:auto;flex:1;padding:4px 20px 16px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;"></div>
   </div>
@@ -4196,20 +4202,27 @@
     var driverModalSelecting = false;
     var driverModalSelected = {};
     var driverModalCurrentEmail = null;
+    var driverModalVisibleIds = [];
 
     function renderDriverClientsModalList() {
       var body = document.getElementById('driverClientsListBody');
-      var list = lastClients.filter(function (c) { return (c.assigned_driver_email || '') === driverModalCurrentEmail; });
+      var q = ((document.getElementById('driverClientsSearch') || {}).value || '').trim().toLowerCase();
+      var list = lastClients.filter(function (c) {
+        if ((c.assigned_driver_email || '') !== driverModalCurrentEmail) return false;
+        return !q || (c.name || '').toLowerCase().indexOf(q) >= 0 || (c.comune || '').toLowerCase().indexOf(q) >= 0 || (c.city || '').toLowerCase().indexOf(q) >= 0;
+      });
+      driverModalVisibleIds = list.map(function (c) { return c.id; });
       var html = '';
       list.forEach(function (c) {
         var checked = driverModalSelecting && driverModalSelected[c.id];
         html += '<div class="driver-modal-row" data-id="' + esc(c.id) + '" style="display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);' + (driverModalSelecting ? 'cursor:pointer;' : '') + '">' +
           (driverModalSelecting ? '<div class="dm-chk" style="width:18px;height:18px;border-radius:5px;border:1.5px solid var(--line);flex:none;' + (checked ? 'background:var(--accent);border-color:var(--accent);' : '') + '"></div>' : '') +
-          '<b style="font-size:13.5px;">' + esc(c.name) + '</b>' +
-          '<span style="color:var(--ink-soft);font-size:11.5px;margin-left:auto;">' + esc(c.comune || c.city || '') + '</span>' +
+          '<b style="font-size:14.5px;">' + esc(c.name) + '</b>' +
+          (c.assigned_driver_email ? (c.assignment_source === 'zone_map' ? '<span class="chip" style="background:rgba(60,140,232,.15);color:#2a6fc2;font-weight:700;">Zona</span>' : '<span class="chip" style="background:rgba(60,184,120,.18);color:#1f8f55;font-weight:700;">Manuale</span>') : '') +
+          '<span style="color:var(--ink-soft);font-size:12.5px;margin-left:auto;">' + esc(c.comune || c.city || '') + '</span>' +
         '</div>';
       });
-      body.innerHTML = html || '<div class="empty-note">Nessun cliente per questo autista.</div>';
+      body.innerHTML = html || '<div class="empty-note">' + (q ? 'Nessun risultato.' : 'Nessun cliente per questo autista.') + '</div>';
       body.querySelectorAll('.driver-modal-row').forEach(function (row) {
         row.addEventListener('click', function () {
           if (!driverModalSelecting) return;
@@ -4225,7 +4238,14 @@
       var n = Object.keys(driverModalSelected).filter(function (id) { return driverModalSelected[id]; }).length;
       document.getElementById('driverClientsSelHint').style.display = driverModalSelecting ? 'none' : '';
       document.getElementById('driverClientsSelToggle').textContent = driverModalSelecting ? 'Annulla' : 'Seleziona';
-      document.getElementById('driverClientsRemoveBtn').style.display = driverModalSelecting ? '' : 'none';
+      document.getElementById('driverClientsRemoveBtn').style.display = driverModalSelecting && driverModalCurrentEmail ? '' : 'none';
+      document.getElementById('driverClientsSelAll').style.display = driverModalSelecting ? '' : 'none';
+      document.getElementById('driverClientsMoveSel').style.display = driverModalSelecting ? '' : 'none';
+      var mvBtn = document.getElementById('driverClientsMoveBtn');
+      mvBtn.style.display = driverModalSelecting ? '' : 'none';
+      mvBtn.textContent = n ? 'Assegna (' + n + ')' : 'Assegna';
+      mvBtn.disabled = !n;
+      mvBtn.style.opacity = n ? '1' : '.5';
       document.getElementById('driverClientsRemoveBtn').textContent = n ? ('Rimuovi selezionati (' + n + ')') : 'Rimuovi selezionati';
       document.getElementById('driverClientsRemoveBtn').disabled = !n;
       document.getElementById('driverClientsRemoveBtn').style.opacity = n ? '1' : '.5';
@@ -4273,10 +4293,44 @@
       document.getElementById('driverClientsAvatar').style.color = email ? '#fff' : 'var(--accent)';
       document.getElementById('driverClientsName').textContent = name;
       document.getElementById('driverClientsCount').textContent = count + (count === 1 ? ' cliente' : ' clienti');
+      document.getElementById('driverClientsSearch').value = '';
+      var mv = document.getElementById('driverClientsMoveSel');
+      mv.innerHTML = '<option value="">Assegna a…</option>';
+      currentDrivers.forEach(function (d) {
+        if (d.account_email === driverModalCurrentEmail) return;
+        var o = document.createElement('option'); o.value = d.account_email; o.textContent = d.nome || d.account_email; mv.appendChild(o);
+      });
       renderDriverClientsModalList();
       updateDriverModalSelBar();
       document.getElementById('driverClientsModalBackdrop').classList.add('open');
     }
+    document.getElementById('driverClientsSearch').addEventListener('input', renderDriverClientsModalList);
+    document.getElementById('driverClientsSelAll').addEventListener('click', function () {
+      var allOn = driverModalVisibleIds.length && driverModalVisibleIds.every(function (id) { return driverModalSelected[id]; });
+      driverModalVisibleIds.forEach(function (id) { driverModalSelected[id] = !allOn; });
+      renderDriverClientsModalList();
+      updateDriverModalSelBar();
+    });
+    document.getElementById('driverClientsMoveBtn').addEventListener('click', function () {
+      var target = document.getElementById('driverClientsMoveSel').value;
+      var ids = Object.keys(driverModalSelected).filter(function (id) { return driverModalSelected[id]; });
+      if (!ids.length || !target) { if (ids.length) alert('Scegli prima l\'autista nel menu “Assegna a…”'); return; }
+      var btn = this; btn.disabled = true; btn.textContent = 'Assegno…';
+      Promise.all(ids.map(function (id) {
+        return call({ action: 'fleet_update_client', slug: slug, password: password, client_id: id, assigned_driver_email: target });
+      })).then(function () {
+        driverModalSelecting = false;
+        driverModalSelected = {};
+        return call({ action: 'fleet_list_clients', slug: slug, password: password });
+      }).then(function (res) {
+        if (res && res.ok) lastClients = res.clients;
+        renderClientsByDriver(lastClients);
+        renderDriverClientsModalList();
+        updateDriverModalSelBar();
+        var n = lastClients.filter(function (c) { return (c.assigned_driver_email || '') === driverModalCurrentEmail; }).length;
+        document.getElementById('driverClientsCount').textContent = n + (n === 1 ? ' cliente' : ' clienti');
+      });
+    });
     document.getElementById('driverClientsModalClose').addEventListener('click', function () {
       document.getElementById('driverClientsModalBackdrop').classList.remove('open');
     });
