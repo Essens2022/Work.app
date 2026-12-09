@@ -1588,6 +1588,15 @@
     <p style="font-size:13px;color:var(--ink-soft);margin-top:-6px;">
       Per ogni comune, scegli l'autista predefinito. Verrà usato solo come suggerimento per i clienti nuovi — i clienti già assegnati non cambiano mai automaticamente.
     </p>
+    <!-- Cerut direct ("pe mapa as vrea ca sa se poata alege zona
+         soferului in doua moduri, alegand fie zona fie desenand pe
+         mapa exact ca la idealista"): al doilea mod - zone desenate
+         direct pe harta, cu clicuri, ca la Idealista. Butonul deschide
+         harta pe tot ecranul (vezi #zoneMapOverlay mai jos). -->
+    <button type="button" class="btn btn-ghost" id="openZoneMapBtn" style="width:100%;justify-content:center;margin-bottom:14px;">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 6v16l7-4 8 4 7-4V2l-7 4-8-4z"/><path d="M8 2v16M16 6v16"/></svg>
+      Zone disegnate sulla mappa
+    </button>
     <div id="zoneRulesList" style="margin-bottom:14px;"></div>
     <div class="field">
       <label>Comune</label>
@@ -1605,6 +1614,30 @@
       <button class="btn btn-accent" id="zoneRuleAddBtn">Aggiungi regola</button>
     </div>
   </div>
+</div>
+
+<!-- OVERLAY: zone desenate pe harta (stil Idealista) - cerut direct
+     ("zona soferului sa o aleg desenand pe harta si sa fie exact acea
+     bucata care este desenata"). Pe tot ecranul: alegi soferul, apesi
+     "Disegna zona", dai clicuri pe harta punct cu punct si inchizi
+     zona revenind la primul punct - exact fluxul din inregistrarea
+     trimisa (idealista.it, "Disegna la tua zona"). Zonele existente
+     raman mereu vizibile, colorate pe sofer; o atingere pe o zona
+     (cand nu desenezi) o poate sterge. -->
+<div id="zoneMapOverlay" style="display:none;position:fixed;inset:0;z-index:400;background:var(--bg);flex-direction:column;">
+  <div style="flex:none;display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap;background:var(--surface);">
+    <b style="font-size:14px;">Zone sulla mappa</b>
+    <select id="zoneMapDriverSelect" class="filter-select" style="padding:8px 10px;max-width:180px;flex:1;min-width:120px;">
+      <option value="">— autista —</option>
+    </select>
+    <button type="button" class="btn btn-accent" id="zoneMapDrawBtn" style="padding:9px 14px;font-size:13px;">Disegna zona</button>
+    <button type="button" class="btn btn-ghost" id="zoneMapCancelDrawBtn" style="padding:9px 14px;font-size:13px;display:none;">Annulla disegno</button>
+    <button type="button" class="btn btn-ghost" id="zoneMapCloseBtn" style="padding:9px 14px;font-size:13px;margin-left:auto;">Chiudi</button>
+  </div>
+  <div id="zoneMapHint" style="flex:none;display:none;padding:8px 12px;font-size:12.5px;background:var(--accent-soft);color:var(--accent);font-weight:600;">
+    Fai clic sulla mappa per posizionare i punti. Per chiudere la zona, torna al primo punto.
+  </div>
+  <div id="zoneMapEl" style="flex:1;min-height:0;"></div>
 </div>
 
 <!-- MODAL: previzualizare import clienti (Excel/CSV/ODS), inainte
@@ -4362,6 +4395,208 @@
       });
     });
 
+    // ---------- Zone desenate pe harta (stil Idealista) ----------
+    // Cerut direct ("ar fi bine ca zona soferului sa o aleg desenand
+    // pe harta si sa fie exact acea bucata care este desenata...
+    // desenand pe mapa exact ca la idealista"). Aceleasi functii de
+    // geometrie ca pe server (ray-casting + shoelace), ca
+    // previzualizarea sa arate EXACT rezultatul pe care il aplica si
+    // serverul la import.
+    var lastZonePolygons = null;
+    function zonePointInPolygon(lat, lon, poly) {
+      var inside = false;
+      for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        var xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+        var intersect = ((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+    function zonePolygonArea(poly) {
+      var a = 0;
+      for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        a += (poly[j][0] + poly[i][0]) * (poly[j][1] - poly[i][1]);
+      }
+      return Math.abs(a / 2);
+    }
+    function zoneGeoKey(comune, cap, province) {
+      return [comune, cap, province].map(function (s) { return (s || '').toString().trim().toLowerCase(); }).join('|');
+    }
+    function loadZonePolygons() {
+      return call({ action: 'fleet_list_zone_polygons', slug: slug, password: password }).then(function (res) {
+        if (res.ok) lastZonePolygons = res.polygons;
+        return lastZonePolygons || [];
+      });
+    }
+
+    var zoneMap = null;
+    var zoneMapDrawing = false;
+    var zoneMapDrawPoints = [];
+    var ZONE_MAP_COLORS = ['#E8542B', '#3C8CE8', '#34A874', '#D9A441', '#9B59B6', '#E84393', '#16A2B8', '#7F8C8D'];
+
+    function zoneMapColorForDriver(email) {
+      var emails = currentDrivers.map(function (d) { return d.account_email; });
+      var idx = emails.indexOf(email);
+      if (idx < 0) idx = Math.abs((email || '').split('').reduce(function (h, ch) { return (h * 31 + ch.charCodeAt(0)) | 0; }, 0));
+      return ZONE_MAP_COLORS[idx % ZONE_MAP_COLORS.length];
+    }
+
+    function zoneMapRenderPolygons() {
+      if (!zoneMap || !zoneMap.getSource('zone-polys')) return;
+      var features = (lastZonePolygons || []).filter(function (p) { return Array.isArray(p.polygon) && p.polygon.length >= 3; }).map(function (p) {
+        var ring = p.polygon.slice();
+        ring.push(ring[0]);
+        return {
+          type: 'Feature',
+          properties: { id: p.id, driver: p.driver_email, label: nameByEmailGlobal(p.driver_email) || p.driver_email, color: zoneMapColorForDriver(p.driver_email) },
+          geometry: { type: 'Polygon', coordinates: [ring] },
+        };
+      });
+      zoneMap.getSource('zone-polys').setData({ type: 'FeatureCollection', features: features });
+    }
+
+    function zoneMapRenderDraft() {
+      if (!zoneMap || !zoneMap.getSource('zone-draft')) return;
+      var features = [];
+      if (zoneMapDrawPoints.length) {
+        if (zoneMapDrawPoints.length >= 3) {
+          var ring = zoneMapDrawPoints.slice();
+          ring.push(ring[0]);
+          features.push({ type: 'Feature', properties: { kind: 'fill' }, geometry: { type: 'Polygon', coordinates: [ring] } });
+        }
+        if (zoneMapDrawPoints.length >= 2) {
+          features.push({ type: 'Feature', properties: { kind: 'line' }, geometry: { type: 'LineString', coordinates: zoneMapDrawPoints } });
+        }
+        zoneMapDrawPoints.forEach(function (pt, i) {
+          features.push({ type: 'Feature', properties: { kind: 'point', first: i === 0 ? 1 : 0 }, geometry: { type: 'Point', coordinates: pt } });
+        });
+      }
+      zoneMap.getSource('zone-draft').setData({ type: 'FeatureCollection', features: features });
+    }
+
+    function zoneMapStopDrawing() {
+      zoneMapDrawing = false;
+      zoneMapDrawPoints = [];
+      zoneMapRenderDraft();
+      document.getElementById('zoneMapHint').style.display = 'none';
+      document.getElementById('zoneMapCancelDrawBtn').style.display = 'none';
+      document.getElementById('zoneMapDrawBtn').style.display = '';
+      if (zoneMap) zoneMap.getCanvas().style.cursor = '';
+    }
+
+    function zoneMapFinishPolygon() {
+      var driverEmail = document.getElementById('zoneMapDriverSelect').value;
+      var points = zoneMapDrawPoints.slice();
+      zoneMapStopDrawing();
+      if (!driverEmail || points.length < 3) return;
+      // Cerut direct ("zona desenata asociata unui sofer trebuie sa
+      // fie fixa si sa nu se schimbe pana la urmatoarea modifica al
+      // administratiei"): se salveaza EXACT punctele desenate - nimic
+      // nu le ajusteaza, nici daca ating sau se suprapun cu zona
+      // altui sofer (suprapunerea se rezolva la import, echilibrat).
+      call({ action: 'fleet_save_zone_polygon', slug: slug, password: password, driver_email: driverEmail, polygon: points }).then(function (res) {
+        if (!res.ok) { alert(res.error || 'Impossibile salvare la zona.'); return; }
+        loadZonePolygons().then(zoneMapRenderPolygons);
+      });
+    }
+
+    function zoneMapFitToContent() {
+      if (!zoneMap) return;
+      var pts = [];
+      (lastZonePolygons || []).forEach(function (p) { (p.polygon || []).forEach(function (pt) { pts.push(pt); }); });
+      if (!pts.length && lastClients) {
+        lastClients.forEach(function (c) { if (c.lat != null && c.lon != null) pts.push([c.lon, c.lat]); });
+      }
+      if (pts.length) {
+        var bounds = new maplibregl.LngLatBounds();
+        pts.forEach(function (pt) { bounds.extend(pt); });
+        zoneMap.fitBounds(bounds, { padding: 60, maxZoom: 11, duration: 0 });
+      }
+    }
+
+    function zoneMapInit() {
+      if (zoneMap) return;
+      // Acelasi stil de harta (MapLibre + OpenFreeMap, gratuit, fara
+      // cheie) deja folosit la Mappa flotta - nicio dependinta noua.
+      zoneMap = new maplibregl.Map({
+        container: 'zoneMapEl',
+        style: 'https://tiles.openfreemap.org/styles/liberty',
+        center: [11.9, 45.5],
+        zoom: 8,
+        attributionControl: { compact: true },
+      });
+      zoneMap.on('load', function () {
+        zoneMap.addSource('zone-polys', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        zoneMap.addLayer({ id: 'zone-polys-fill', type: 'fill', source: 'zone-polys', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.25 } });
+        zoneMap.addLayer({ id: 'zone-polys-line', type: 'line', source: 'zone-polys', paint: { 'line-color': ['get', 'color'], 'line-width': 2 } });
+        zoneMap.addLayer({ id: 'zone-polys-label', type: 'symbol', source: 'zone-polys', layout: { 'text-field': ['get', 'label'], 'text-size': 13 }, paint: { 'text-color': ['get', 'color'], 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } });
+        zoneMap.addSource('zone-draft', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        zoneMap.addLayer({ id: 'zone-draft-fill', type: 'fill', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'fill'], paint: { 'fill-color': '#E8542B', 'fill-opacity': 0.15 } });
+        zoneMap.addLayer({ id: 'zone-draft-line', type: 'line', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'line'], paint: { 'line-color': '#E8542B', 'line-width': 2, 'line-dasharray': [2, 1] } });
+        zoneMap.addLayer({ id: 'zone-draft-points', type: 'circle', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'point'], paint: { 'circle-radius': ['case', ['==', ['get', 'first'], 1], 8, 5], 'circle-color': '#ffffff', 'circle-stroke-color': '#E8542B', 'circle-stroke-width': 2 } });
+        zoneMapRenderPolygons();
+        zoneMapFitToContent();
+      });
+      // Clic in timpul desenului: adauga un punct; clic inapoi pe
+      // PRIMUL punct (cand sunt deja cel putin 3) inchide zona -
+      // exact fluxul de la Idealista.
+      zoneMap.on('click', function (e) {
+        if (!zoneMapDrawing) return;
+        if (zoneMapDrawPoints.length >= 3) {
+          var firstPx = zoneMap.project({ lng: zoneMapDrawPoints[0][0], lat: zoneMapDrawPoints[0][1] });
+          var dx = firstPx.x - e.point.x, dy = firstPx.y - e.point.y;
+          if (Math.sqrt(dx * dx + dy * dy) < 14) { zoneMapFinishPolygon(); return; }
+        }
+        zoneMapDrawPoints.push([e.lngLat.lng, e.lngLat.lat]);
+        zoneMapRenderDraft();
+      });
+      // Atingere pe o zona existenta (cand NU desenezi): stergere, cu
+      // confirmare - la fel ca la regulile pe comune.
+      zoneMap.on('click', 'zone-polys-fill', function (e) {
+        if (zoneMapDrawing) return;
+        var f = e.features && e.features[0];
+        if (!f) return;
+        if (confirm('Eliminare la zona di ' + (f.properties.label || '') + '?')) {
+          call({ action: 'fleet_delete_zone_polygon', slug: slug, password: password, polygon_id: f.properties.id }).then(function () {
+            loadZonePolygons().then(zoneMapRenderPolygons);
+          });
+        }
+      });
+    }
+
+    document.getElementById('openZoneMapBtn').addEventListener('click', function () {
+      var sel = document.getElementById('zoneMapDriverSelect');
+      sel.innerHTML = '<option value="">— autista —</option>';
+      currentDrivers.forEach(function (d) {
+        var opt = document.createElement('option');
+        opt.value = d.account_email;
+        opt.textContent = d.nome || d.account_email;
+        sel.appendChild(opt);
+      });
+      document.getElementById('zoneMapOverlay').style.display = 'flex';
+      loadZonePolygons().then(function () {
+        zoneMapInit();
+        zoneMapRenderPolygons();
+        zoneMapFitToContent();
+        if (zoneMap) requestAnimationFrame(function () { zoneMap.resize(); });
+      });
+    });
+    document.getElementById('zoneMapCloseBtn').addEventListener('click', function () {
+      zoneMapStopDrawing();
+      document.getElementById('zoneMapOverlay').style.display = 'none';
+    });
+    document.getElementById('zoneMapDrawBtn').addEventListener('click', function () {
+      if (!document.getElementById('zoneMapDriverSelect').value) { alert('Scegli prima l\'autista a cui appartiene la zona.'); return; }
+      zoneMapDrawing = true;
+      zoneMapDrawPoints = [];
+      zoneMapRenderDraft();
+      document.getElementById('zoneMapHint').style.display = 'block';
+      document.getElementById('zoneMapCancelDrawBtn').style.display = '';
+      document.getElementById('zoneMapDrawBtn').style.display = 'none';
+      if (zoneMap) zoneMap.getCanvas().style.cursor = 'crosshair';
+    });
+    document.getElementById('zoneMapCancelDrawBtn').addEventListener('click', zoneMapStopDrawing);
+
 
     document.getElementById('teamAddBtn').addEventListener('click', function () {
       var email = document.getElementById('teamEmailInput').value.trim();
@@ -5101,9 +5336,17 @@
 
       var clientsPromise = lastClients ? Promise.resolve({ ok: true, clients: lastClients }) : call({ action: 'fleet_list_clients', slug: slug, password: password });
       var rulesPromise = lastZoneRules ? Promise.resolve({ ok: true, rules: lastZoneRules }) : call({ action: 'fleet_list_zone_rules', slug: slug, password: password });
-      Promise.all([clientsPromise, rulesPromise]).then(function (results) {
+      // Cerut direct ("toate consegnele care intra in acea zona ar
+      // pleca la acel sofer a cui ii este zona desenata"): preview-ul
+      // aplica si zonele desenate pe harta, cu ACEEASI logica si
+      // aceleasi puncte geocodificate ca serverul - ce vezi aici e
+      // exact ce se aplica la import.
+      var polygonsPromise = lastZonePolygons ? Promise.resolve({ ok: true, polygons: lastZonePolygons }) : call({ action: 'fleet_list_zone_polygons', slug: slug, password: password });
+      Promise.all([clientsPromise, rulesPromise, polygonsPromise]).then(function (results) {
         var clients = (results[0] && results[0].clients) || [];
         var rules = (results[1] && results[1].rules) || [];
+        var polygons = ((results[2] && results[2].polygons) || []).filter(function (p) { return Array.isArray(p.polygon) && p.polygon.length >= 3; });
+        if (results[2] && results[2].ok) lastZonePolygons = (results[2].polygons || []);
         var byCode = {}, byName = {}, driverByComune = {};
         clients.forEach(function (c) {
           byName[(c.name || '').trim().toLowerCase()] = c;
@@ -5111,39 +5354,101 @@
         });
         rules.forEach(function (zr) { driverByComune[(zr.comune || '').trim().toLowerCase()] = zr.driver_email; });
 
-        var body = document.getElementById('borderoloPreviewBody');
-        var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">' +
-          '<tr style="text-align:left;color:var(--ink-soft);font-size:11px;text-transform:uppercase;"><th style="padding:6px 8px;">Cliente</th><th style="padding:6px 8px;">Comune</th><th style="padding:6px 8px;text-align:center;">Bolle</th><th style="padding:6px 8px;text-align:center;">Colli</th><th style="padding:6px 8px;">Autista</th></tr>';
-        parsedRows.slice(0, 60).forEach(function (r) {
-          var matched = (r.client_code && byCode[r.client_code.toLowerCase()]) || byName[(r.client_name || '').toLowerCase()];
-          var baseComune = r.comune || (matched && matched.comune) || '';
-          var hasOverride = !!r.ship_comune && (!baseComune || r.ship_comune.toLowerCase() !== baseComune.toLowerCase());
-          var effComune = r.ship_comune || r.comune || (matched && matched.comune) || '';
-          var driverEmail = matched ? matched.assigned_driver_email : null;
-          var viaZona = false;
-          if ((hasOverride || !driverEmail) && effComune && driverByComune[effComune.toLowerCase()]) {
-            if (hasOverride || !driverEmail) {
-              if (driverByComune[effComune.toLowerCase()] !== driverEmail) viaZona = true;
-              driverEmail = driverByComune[effComune.toLowerCase()] || driverEmail;
+        var renderPreviewRows = function (geoPts) {
+          // Pasul 1: aceeasi asignare de baza ca pana acum + candidatii
+          // din zonele desenate, pentru TOATE randurile (echilibrarea la
+          // suprapuneri depinde de intreaga lista, nu doar de primele 60
+          // afisate).
+          var calcs = parsedRows.map(function (r) {
+            var matched = (r.client_code && byCode[r.client_code.toLowerCase()]) || byName[(r.client_name || '').toLowerCase()];
+            var baseComune = r.comune || (matched && matched.comune) || '';
+            var hasOverride = !!r.ship_comune && (!baseComune || r.ship_comune.toLowerCase() !== baseComune.toLowerCase());
+            var effComune = r.ship_comune || r.comune || (matched && matched.comune) || '';
+            var driverEmail = matched ? matched.assigned_driver_email : null;
+            var viaZona = false;
+            if ((hasOverride || !driverEmail) && effComune && driverByComune[effComune.toLowerCase()]) {
+              if (hasOverride || !driverEmail) {
+                if (driverByComune[effComune.toLowerCase()] !== driverEmail) viaZona = true;
+                driverEmail = driverByComune[effComune.toLowerCase()] || driverEmail;
+              }
             }
-          }
-          var comuneLabel = hasOverride
-            ? '<span title="Consegna in un luogo diverso dalla sede">' + esc(effComune) + ' <span style="color:var(--accent);font-weight:700;">→</span></span>'
-            : esc(effComune || '—');
-          var autista = driverEmail
-            ? esc(nameByEmailGlobal(driverEmail)) + (viaZona ? ' <span style="font-size:10.5px;color:var(--ink-soft);">(zona)</span>' : '')
-            : '<span style="color:var(--warn);font-weight:700;">Da assegnare</span>';
-          html += '<tr style="border-top:1px solid var(--line);">' +
-            '<td style="padding:6px 8px;font-weight:700;">' + esc(r.client_name) + (matched ? '' : ' <span style="font-size:10.5px;color:var(--ink-soft);">(nuovo)</span>') + '</td>' +
-            '<td style="padding:6px 8px;">' + comuneLabel + '</td>' +
-            '<td style="padding:6px 8px;text-align:center;">' + ((r.bolle && r.bolle.length) || 1) + '</td>' +
-            '<td style="padding:6px 8px;text-align:center;">' + (r.colli_count || '—') + '</td>' +
-            '<td style="padding:6px 8px;">' + autista + '</td>' +
-            '</tr>';
-        });
-        html += '</table>';
-        if (parsedRows.length > 60) html += '<p style="font-size:12px;color:var(--ink-soft);margin-top:8px;">… e altre ' + (parsedRows.length - 60) + ' fermate.</p>';
-        body.innerHTML = html;
+            var candidates = [];
+            if (polygons.length) {
+              var lat = null, lon = null;
+              if (!hasOverride && matched && matched.lat != null && matched.lon != null) {
+                lat = Number(matched.lat); lon = Number(matched.lon);
+              } else {
+                var key = zoneGeoKey(hasOverride ? r.ship_comune : r.comune, hasOverride ? r.ship_cap : r.cap, hasOverride ? r.ship_province : r.province);
+                var pt = geoPts[key];
+                if (pt) { lat = pt.lat; lon = pt.lon; }
+              }
+              if (lat != null && lon != null) {
+                candidates = polygons.filter(function (p) { return zonePointInPolygon(lat, lon, p.polygon); });
+              }
+            }
+            return { r: r, matched: matched, hasOverride: hasOverride, effComune: effComune, driverEmail: driverEmail, viaZona: viaZona, viaMappa: false, candidates: candidates };
+          });
+
+          // Pasul 2: zonele desenate decid - un singur candidat merge
+          // direct; suprapunerile merg la soferul cu mai putine opriri
+          // (la egalitate, zona mai mica). Identic cu serverul.
+          function distinctDrivers(c) { var s = {}; c.candidates.forEach(function (p) { s[p.driver_email] = 1; }); return Object.keys(s); }
+          var stops = {};
+          calcs.forEach(function (c) { if (c.driverEmail && !c.candidates.length) stops[c.driverEmail] = (stops[c.driverEmail] || 0) + 1; });
+          calcs.forEach(function (c) {
+            if (distinctDrivers(c).length === 1) {
+              var drv = c.candidates[0].driver_email;
+              c.driverEmail = drv; c.viaMappa = true; c.viaZona = false;
+              stops[drv] = (stops[drv] || 0) + 1;
+            }
+          });
+          calcs.forEach(function (c) {
+            var ds = distinctDrivers(c);
+            if (ds.length > 1) {
+              var areaBy = {};
+              c.candidates.forEach(function (p) { var a = zonePolygonArea(p.polygon); if (areaBy[p.driver_email] === undefined || a < areaBy[p.driver_email]) areaBy[p.driver_email] = a; });
+              ds.sort(function (a, b) { var d = (stops[a] || 0) - (stops[b] || 0); if (d) return d; return areaBy[a] - areaBy[b]; });
+              var drv = ds[0];
+              c.driverEmail = drv; c.viaMappa = true; c.viaZona = false;
+              stops[drv] = (stops[drv] || 0) + 1;
+            }
+          });
+
+          var body = document.getElementById('borderoloPreviewBody');
+          var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">' +
+            '<tr style="text-align:left;color:var(--ink-soft);font-size:11px;text-transform:uppercase;"><th style="padding:6px 8px;">Cliente</th><th style="padding:6px 8px;">Comune</th><th style="padding:6px 8px;text-align:center;">Bolle</th><th style="padding:6px 8px;text-align:center;">Colli</th><th style="padding:6px 8px;">Autista</th></tr>';
+          calcs.slice(0, 60).forEach(function (c) {
+            var r = c.r;
+            var comuneLabel = c.hasOverride
+              ? '<span title="Consegna in un luogo diverso dalla sede">' + esc(c.effComune) + ' <span style="color:var(--accent);font-weight:700;">→</span></span>'
+              : esc(c.effComune || '—');
+            var autista = c.driverEmail
+              ? esc(nameByEmailGlobal(c.driverEmail)) + (c.viaMappa ? ' <span style="font-size:10.5px;color:var(--ink-soft);">(zona mappa)</span>' : (c.viaZona ? ' <span style="font-size:10.5px;color:var(--ink-soft);">(zona)</span>' : ''))
+              : '<span style="color:var(--warn);font-weight:700;">Da assegnare</span>';
+            html += '<tr style="border-top:1px solid var(--line);">' +
+              '<td style="padding:6px 8px;font-weight:700;">' + esc(r.client_name) + (c.matched ? '' : ' <span style="font-size:10.5px;color:var(--ink-soft);">(nuovo)</span>') + '</td>' +
+              '<td style="padding:6px 8px;">' + comuneLabel + '</td>' +
+              '<td style="padding:6px 8px;text-align:center;">' + ((r.bolle && r.bolle.length) || 1) + '</td>' +
+              '<td style="padding:6px 8px;text-align:center;">' + (r.colli_count || '—') + '</td>' +
+              '<td style="padding:6px 8px;">' + autista + '</td>' +
+              '</tr>';
+          });
+          html += '</table>';
+          if (parsedRows.length > 60) html += '<p style="font-size:12px;color:var(--ink-soft);margin-top:8px;">… e altre ' + (parsedRows.length - 60) + ' fermate.</p>';
+          body.innerHTML = html;
+        };
+
+        if (polygons.length) {
+          var places = parsedRows.map(function (r) {
+            var useShip = !!(r.ship_comune || '').trim();
+            return { comune: useShip ? r.ship_comune : r.comune, cap: useShip ? r.ship_cap : r.cap, province: useShip ? r.ship_province : r.province };
+          });
+          call({ action: 'fleet_geocode_places', slug: slug, password: password, places: places }).then(function (gres) {
+            renderPreviewRows((gres && gres.points) || {});
+          });
+        } else {
+          renderPreviewRows({});
+        }
       });
       document.getElementById('borderoloPreviewBody').innerHTML = '<div class="empty-note">Preparazione anteprima…</div>';
       document.getElementById('borderoloPreviewError').textContent = '';
