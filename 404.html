@@ -4650,7 +4650,8 @@
     }
 
     function zoneMapRenderPolygons() {
-      if (!zoneMap || !zoneMap.getSource('zone-polys')) return;
+      if (!zoneMap) return;
+      if (!zoneMap.getSource('zone-polys')) { zoneMap.once('idle', zoneMapRenderPolygons); return; }
       var features = (lastZonePolygons || []).filter(function (p) { return Array.isArray(p.polygon) && p.polygon.length >= 3; }).map(function (p) {
         var ring = p.polygon.slice();
         ring.push(ring[0]);
@@ -4741,6 +4742,27 @@
       }
     }
 
+    function zoneMapEnsureLayers() {
+      if (!zoneMap) return false;
+      try {
+        if (zoneMap.getSource('zone-polys') && zoneMap.getSource('zone-draft')) return true;
+        if (!zoneMap.getStyle()) return false;
+        zoneMap.addSource('zone-polys', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        zoneMap.addLayer({ id: 'zone-polys-fill', type: 'fill', source: 'zone-polys', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.35 } });
+        zoneMap.addLayer({ id: 'zone-polys-line', type: 'line', source: 'zone-polys', paint: { 'line-color': ['get', 'color'], 'line-width': 3 } });
+        zoneMap.addLayer({ id: 'zone-polys-label', type: 'symbol', source: 'zone-polys', layout: { 'text-field': ['get', 'label'], 'text-size': 14, 'text-font': ['Noto Sans Bold'] }, paint: { 'text-color': ['get', 'color'], 'text-halo-color': '#ffffff', 'text-halo-width': 2 } });
+        zoneMap.addSource('zone-draft', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        zoneMap.addLayer({ id: 'zone-draft-fill', type: 'fill', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'fill'], paint: { 'fill-color': '#4F7F33', 'fill-opacity': 0.15 } });
+        zoneMap.addLayer({ id: 'zone-draft-line', type: 'line', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'line'], paint: { 'line-color': '#4F7F33', 'line-width': 2, 'line-dasharray': [2, 1] } });
+        zoneMap.addLayer({ id: 'zone-draft-points', type: 'circle', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'point'], paint: { 'circle-radius': ['case', ['==', ['get', 'first'], 1], 8, 5], 'circle-color': '#ffffff', 'circle-stroke-color': '#4F7F33', 'circle-stroke-width': 2 } });
+      } catch (e) {
+        return !!(zoneMap.getSource('zone-polys') && zoneMap.getSource('zone-draft'));
+      }
+      zoneMapRenderPolygons();
+      zoneMapRenderDraft();
+      return true;
+    }
+
     function zoneMapInit() {
       if (zoneMap) return;
       // Acelasi stil de harta (MapLibre + OpenFreeMap, gratuit, fara
@@ -4763,18 +4785,15 @@
       });
       document.getElementById('zoneMapEl').appendChild(zoneMapCloseDotEl);
       zoneMap.on('move', zoneMapUpdateCloseDot);
-      zoneMap.on('load', function () {
-        zoneMap.addSource('zone-polys', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-        zoneMap.addLayer({ id: 'zone-polys-fill', type: 'fill', source: 'zone-polys', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.25 } });
-        zoneMap.addLayer({ id: 'zone-polys-line', type: 'line', source: 'zone-polys', paint: { 'line-color': ['get', 'color'], 'line-width': 2 } });
-        zoneMap.addLayer({ id: 'zone-polys-label', type: 'symbol', source: 'zone-polys', layout: { 'text-field': ['get', 'label'], 'text-size': 13 }, paint: { 'text-color': ['get', 'color'], 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } });
-        zoneMap.addSource('zone-draft', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-        zoneMap.addLayer({ id: 'zone-draft-fill', type: 'fill', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'fill'], paint: { 'fill-color': '#4F7F33', 'fill-opacity': 0.15 } });
-        zoneMap.addLayer({ id: 'zone-draft-line', type: 'line', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'line'], paint: { 'line-color': '#4F7F33', 'line-width': 2, 'line-dasharray': [2, 1] } });
-        zoneMap.addLayer({ id: 'zone-draft-points', type: 'circle', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'point'], paint: { 'circle-radius': ['case', ['==', ['get', 'first'], 1], 8, 5], 'circle-color': '#ffffff', 'circle-stroke-color': '#4F7F33', 'circle-stroke-width': 2 } });
-        zoneMapRenderPolygons();
-        zoneMapFitToContent();
-      });
+      // Cerut direct ("zona nu se mai vede pe mapa"): straturile zonelor
+      // se creau doar la evenimentul 'load', care pe unele conexiuni nu
+      // mai vine deloc daca o singura iconita/litera de harta se incarca
+      // greu - atunci zonele salvate ramaneau nevazute. Acum straturile
+      // se creeaza la prima ocazie (styledata / load / idle), oricare
+      // vine prima, si zonele se redeseneaza imediat dupa.
+      zoneMap.on('load', zoneMapEnsureLayers);
+      zoneMap.on('styledata', zoneMapEnsureLayers);
+      zoneMap.on('idle', zoneMapEnsureLayers);
       // Clic in timpul desenului: adauga un punct; clic inapoi pe
       // PRIMUL punct (cand sunt deja cel putin 3) inchide zona -
       // exact fluxul de la Idealista.
@@ -5359,7 +5378,11 @@
       });
     }
 
-    var todayIso = new Date().toISOString().slice(0, 10);
+    var todayIso = (function () {
+      var d = new Date();
+      function z(n) { return (n < 10 ? '0' : '') + n; }
+      return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate());
+    })();
     document.getElementById('borderoloDateInput').value = todayIso;
 
     function loadBorderoloView() {
@@ -5392,9 +5415,15 @@
       if (isFirstLoad) el.innerHTML = '<div class="empty-note">Caricamento…</div>';
       var scrollContainer = el.closest('.main');
       var savedScrollTop = scrollContainer ? scrollContainer.scrollTop : 0;
+      // Cerut direct ("la refresh imi apar clienti straini cateva
+      // secunde"): erau livrari de test din alte zile. Acum (1) un
+      // raspuns intarziat nu mai poate suprascrie unul mai nou, iar
+      // (2) lista arata DOAR randurile exact din data aleasa.
+      var seq = (renderBorderoloList._seq = (renderBorderoloList._seq || 0) + 1);
       call({ action: 'fleet_list_delivery_items', slug: slug, password: password, delivery_date: deliveryDate }).then(function (res) {
+        if (seq !== renderBorderoloList._seq) return;
         if (!res.ok) { el.innerHTML = '<div class="empty-note">Impossibile caricare.</div>'; return; }
-        var items = res.items || [];
+        var items = (res.items || []).filter(function (it) { return !it.delivery_date || String(it.delivery_date).slice(0, 10) === deliveryDate; });
         if (!items.length) { el.innerHTML = '<div class="empty-note">Nessun borderò caricato per questa data.</div>'; return; }
         var groups = {};
         var unassigned = [];
