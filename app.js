@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v684"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v685"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -8681,25 +8681,33 @@
   function geocodeAddressVariants(text) {
     var parts = String(text || '').split(',').map(function (p) { return p.trim(); }).filter(Boolean);
     if (parts.length < 3) return [];
-    var noise = /\s+(CANTIERE|ANGOLO|ANG\.|INT\.?|INTERNO|SCALA|SC\.|PRESSO|C\/O|PIANO|PT|P\.T\.)\b.*$/i;
-    var street = parts[0].replace(noise, '').trim();
+    // Rumegus tipic din borderou: "[CORBOLONE]", "Rdc TOMASELLA STEFANO
+    // cellul.", "Marco 3357730852", "- ARSEGO -", "CANTIERE", "ANGOLO".
+    var street = parts[0]
+      .replace(/\[[^\]]*\]/g, ' ').replace(/\([^)]*\)/g, ' ')
+      .replace(/\s+(CANTIERE|ANGOLO|ANG\.|INT\.?|INTERNO|SCALA|SC\.|PRESSO|C\/O|PIANO|PT|P\.T\.|RDC)\b.*$/i, '')
+      .replace(/\s+/g, ' ').trim();
+    // "VIA PIOVEGO,83 - ARSEGO -": numarul civic e in a doua bucata.
+    if (!/\d/.test(street) && parts[1]) {
+      var mnum = /^(\d+[A-Za-z\/]*)\b/.exec(parts[1]);
+      if (mnum) street += ' ' + mnum[1];
+    }
     var tail = parts.slice(-3).join(', ');
     var out = [];
-    if (street && (street + ', ' + tail) !== text) out.push(street + ', ' + tail);
+    if (street) out.push(street + ', ' + tail);
     var noNum = street.replace(/\s+\d+[A-Za-z\/]*\s*$/, '').trim();
     if (noNum && noNum !== street) out.push(noNum + ', ' + tail);
-    return out;
+    return out.filter(function (v) { return v !== text; });
   }
+  // Intai varianta curata (mai fiabila), apoi adresa intreaga.
   function geocodeAddressSmart(text) {
-    return geocodeAddress(text).then(function (r) {
-      if (r) return r;
-      var vars = geocodeAddressVariants(text);
-      var chain = Promise.resolve(null);
-      vars.forEach(function (v) {
-        chain = chain.then(function (found) { return found || geocodeAddress(v).catch(function () { return null; }); });
-      });
-      return chain;
+    var cands = geocodeAddressVariants(text);
+    cands.push(text);
+    var chain = Promise.resolve(null);
+    cands.forEach(function (v) {
+      chain = chain.then(function (found) { return found || geocodeAddress(v).catch(function () { return null; }); });
     });
+    return chain;
   }
 
   function geocodeAddress(text) {
