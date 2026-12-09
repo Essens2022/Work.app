@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v688"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v689"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -1312,7 +1312,7 @@
     // bloc lipicios (position:sticky), care ramane la locul lui
     // indiferent cat se scroleaza lista de dedesubt.
     var html = '<div style="position:sticky;top:0;z-index:10;background:var(--bg);">';
-    html += '<div style="display:flex;align-items:center;gap:10px;padding:0 16px 4px;">' +
+    html += '<div style="display:flex;align-items:center;gap:10px;padding:0 16px 2px;">' +
       '<button id="consegne-oggi-back" aria-label="Indietro" style="width:36px;height:36px;border:1px solid var(--line,#333);background:var(--surface,#151517);color:var(--ink,#fff);border-radius:10px;display:flex;align-items:center;justify-content:center;">' +
       '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>' +
       '<h2 style="margin:0;font-size:18px;">Consegne di oggi</h2></div>';
@@ -1381,33 +1381,47 @@
     if (lbl) lbl.textContent = done ? 'Rivedi il carico' : 'Carico';
   }
 
+  // Mesajul explicativ apare ca o notificare inchisa cu X; odata inchis
+  // nu mai ocupa loc (ramane inchis pe acest telefon).
+  function consegneTipDismissed() {
+    try { return localStorage.getItem('pt_consegne_tip_v1') === '1'; } catch (e) { return false; }
+  }
+
   function renderConsegneOggiCaricoSummary() {
     var container = document.getElementById('consegne-oggi-carico-summary');
     if (!container) return;
     var relevant = todayDeliveryItems.filter(function (i) { return i.status !== 'delivered'; });
-    var allDone = relevant.length > 0 && relevant.every(function (i) { return i.load_status !== 'pending'; });
-    if (!allDone) { container.innerHTML = ''; return; }
+    if (!relevant.length) { container.innerHTML = ''; return; }
+    var allDone = relevant.every(function (i) { return i.load_status !== 'pending'; });
     var loaded = relevant.filter(function (i) { return i.load_status === 'loaded'; });
     var skipped = relevant.filter(function (i) { return i.load_status === 'skipped'; });
+    var counted = relevant.filter(function (i) { return i.load_status !== 'skipped'; });
     var bolle = 0, colli = 0;
-    loaded.forEach(function (it) {
-      bolle += caricoClientBolle(it);
-      colli += caricoClientColli(it);
-    });
-    var html = '<div style="padding:0 16px 12px;">' +
-      '<div style="background:var(--surface);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow-sm);">' +
-      '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">' +
-      '<b style="font-size:13px;color:var(--ink);"><span style="color:var(--teal);">✓</span> Carico completato</b>' +
-      '<button id="consegne-oggi-restart-carico" style="background:none;border:none;color:var(--ink-soft);font-size:13px;text-decoration:underline;">Ricomincia</button></div>' +
+    counted.forEach(function (it) { bolle += caricoClientBolle(it); colli += caricoClientColli(it); });
+    // Cerut direct ("partea de sus mai sus, numerele mai clare, efect
+    // wow, ca la Amazon"): un singur rand compact, cu trei cifre MARI
+    // pe culori vii (clienti / bolle / colli), mereu vizibil, plus o
+    // linie de stare. Ocupa putin loc, ca lista sa ramana pe ecran.
+    function tile(bg, big, label) {
+      return '<div style="flex:1;min-width:0;background:' + bg + ';border-radius:14px;padding:8px 4px 7px;text-align:center;color:#fff;box-shadow:0 3px 10px rgba(0,0,0,.18);">' +
+        '<b style="display:block;font-size:30px;line-height:1.05;font-weight:900;letter-spacing:-.5px;">' + big + '</b>' +
+        '<span style="display:block;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.8px;opacity:.95;margin-top:2px;">' + label + '</span></div>';
+    }
+    var status = allDone
+      ? '<span style="color:#0B7A6C;font-weight:900;font-size:14px;">✓ Carico completato</span><button id="consegne-oggi-restart-carico" style="background:none;border:none;color:var(--ink-soft);font-size:13px;font-weight:700;text-decoration:underline;padding:4px 0;">Ricomincia</button>'
+      : '<span style="color:var(--ink);font-weight:800;font-size:14px;">Da caricare: ' + relevant.filter(function (i) { return i.load_status === 'pending'; }).length + ' clienti</span><span></span>';
+    var html = '<div style="padding:4px 16px 8px;">' +
       '<div style="display:flex;gap:8px;">' +
-      '<div style="flex:1;background:var(--surface-2);border-radius:10px;padding:6px 8px;text-align:center;font-size:11px;color:var(--ink-soft);"><b style="display:block;font-size:15px;color:var(--ink);">' + loaded.length + '/' + relevant.length + '</b>Clienti</div>' +
-      '<div style="flex:1;background:var(--surface-2);border-radius:10px;padding:6px 8px;text-align:center;font-size:11px;color:var(--ink-soft);"><b style="display:block;font-size:15px;color:var(--ink);">' + bolle + '</b>Bolle</div>' +
-      '<div style="flex:1;background:var(--surface-2);border-radius:10px;padding:6px 8px;text-align:center;font-size:11px;color:var(--ink-soft);"><b style="display:block;font-size:15px;color:var(--ink);">' + colli + '</b>Colli</div>' +
+        tile('#0F9D8C', loaded.length + '/' + relevant.length, 'Clienti') +
+        tile('#1B2A4A', bolle, 'Bolle') +
+        tile('#E8542B', colli, 'Colli') +
       '</div>' +
-      (skipped.length ? '<button id="consegne-oggi-skipped-btn" style="margin-top:8px;background:none;border:none;padding:0;font-size:12px;color:var(--danger);text-decoration:underline;cursor:pointer;">' + (skipped.length > 1 ? skipped.length + ' clienti saltati' : '1 cliente saltato') + '</button>' : '') +
-      '</div></div>';
+      '<div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;">' + status + '</div>' +
+      (skipped.length ? '<button id="consegne-oggi-skipped-btn" style="margin-top:2px;background:none;border:none;padding:0;font-size:13px;font-weight:700;color:var(--danger);text-decoration:underline;cursor:pointer;">' + (skipped.length > 1 ? skipped.length + ' clienti saltati' : '1 cliente saltato') + '</button>' : '') +
+      '</div>';
     container.innerHTML = html;
-    document.getElementById('consegne-oggi-restart-carico').addEventListener('click', consegneOggiRestartCarico);
+    var rb = document.getElementById('consegne-oggi-restart-carico');
+    if (rb) rb.addEventListener('click', consegneOggiRestartCarico);
     var skippedBtn = document.getElementById('consegne-oggi-skipped-btn');
     if (skippedBtn) skippedBtn.addEventListener('click', function () { consegneOggiShowSkippedDetails(skipped); });
   }
@@ -1497,13 +1511,14 @@
     // nu au inca o pozitie in ruta pe care s-o schimbe.
     var notYetInRun = todayDeliveryItems.filter(function (it) { return !runClients.some(function (c) { return c.deliveryItemId === it.id; }); });
 
-    if (warningEl) warningEl.innerHTML = runClients.length ? '<div style="margin:0 16px 12px;background:var(--accent-soft,rgba(232,84,43,.1));color:var(--accent,#E8542B);border-radius:12px;padding:10px 14px;font-size:12.5px;font-weight:700;">Queste consegne sono nel tuo Percorso — segnale consegnate da lì. Qui puoi solo riordinare o rimuovere.</div>' : '';
+    if (warningEl) warningEl.innerHTML = '';
     var html = '';
     var btnStyle = 'min-height:44px;padding:0 14px;border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;border:2px solid var(--ink,#1d1d1f);background:var(--surface,#fff);color:var(--ink,#1d1d1f);';
     var chipStyle = 'display:inline-block;border-radius:100px;padding:5px 12px;font-size:14px;font-weight:800;';
-    if (runClients.length) {
-      html += '<div style="background:#0F9D8C;color:#fff;border-radius:14px;padding:12px 16px;margin-bottom:14px;font-size:15px;font-weight:700;line-height:1.35;">' +
-        'Ordine di consegna 1 → ' + runClients.length + '. Al Carico si parte dall\'ultima fermata (' + runClients.length + ') e si finisce con la prima (1).</div>';
+    if (runClients.length && !consegneTipDismissed()) {
+      html += '<div id="consegne-tip" style="position:relative;background:#E8F6F3;border:2px solid #0F9D8C;color:#0B5F54;border-radius:14px;padding:10px 40px 10px 14px;margin-bottom:12px;font-size:13.5px;font-weight:700;line-height:1.35;">' +
+        'Ordine di consegna 1 → ' + runClients.length + '. Al Carico si parte dall\'ultima fermata (' + runClients.length + ') e si finisce con la prima (1). Le consegne si segnano dal Percorso; qui puoi solo riordinare o rimuovere.' +
+        '<button type="button" id="consegne-tip-close" aria-label="Chiudi" style="position:absolute;top:6px;right:6px;width:32px;height:32px;border:none;background:rgba(15,157,140,.15);color:#0B5F54;border-radius:50%;font-size:18px;font-weight:900;line-height:1;">×</button></div>';
     }
 
     runClients.forEach(function (c, idx) {
@@ -1543,6 +1558,12 @@
     });
 
     listEl.innerHTML = html;
+    var tipClose = document.getElementById('consegne-tip-close');
+    if (tipClose) tipClose.addEventListener('click', function () {
+      try { localStorage.setItem('pt_consegne_tip_v1', '1'); } catch (e) {}
+      var tip = document.getElementById('consegne-tip');
+      if (tip) tip.remove();
+    });
 
     listEl.querySelectorAll('.consegne-oggi-up').forEach(function (btn) {
       btn.addEventListener('click', function () { dpMoveDeliveryStop(Number(btn.dataset.idx), -1); });
