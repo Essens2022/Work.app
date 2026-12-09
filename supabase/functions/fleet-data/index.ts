@@ -1747,6 +1747,60 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    // Cerut direct ("documentul cu manleva se aggiorneaza o data la cateva
+    // zile sau saptamani, sa-l incarc din pagina administrativa"): fisierul
+    // se citeste in pagina; aici se primesc doar randurile deja extrase
+    // (cod client, cod cancello, ore, nota). SE ACTUALIZEAZA doar clientii
+    // care exista deja (dupa client_code) - nu se creeaza clienti noi.
+    // Valorile din fisier le inlocuiesc pe cele vechi; nota scrisa de mana
+    // de administrator nu se atinge (se inlocuieste doar nota generata din
+    // fisier, care incepe cu "Manleva:" sau "Orario:", sau una goala).
+    // dry_run: doar numara, nu scrie nimic (pentru previzualizare).
+    if (action === 'fleet_import_manleva') {
+      const resolved = await requireFleet(body.slug, body.password, 'owner');
+      if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
+      const rowsIn = Array.isArray(body.rows) ? body.rows.slice(0, 3000) : [];
+      if (!rowsIn.length) return json({ error: 'nessuna riga' }, 400);
+      const clean = (v: any, n: number) => (v == null ? '' : String(v)).trim().slice(0, n);
+      const timeOk = (v: any) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(clean(v, 8)) ? clean(v, 8) : '');
+      const byCode: Record<string, any> = {};
+      for (const r of rowsIn) {
+        const code = clean(r && r.code, 20);
+        if (!code) continue;
+        byCode[code] = { code, name: clean(r.name, 120), gate: clean(r.gate, 120), nb: timeOk(r.nb), by: timeOk(r.by), note: clean(r.note, 500) };
+      }
+      const codes = Object.keys(byCode);
+      const found: any[] = [];
+      for (let i = 0; i < codes.length; i += 150) {
+        const { data, error } = await supabase.from('fleet_clients')
+          .select('id, client_code, gate_code, time_not_before, time_by, note')
+          .eq('fleet_id', resolved.fleet.id).in('client_code', codes.slice(i, i + 150));
+        if (error) return json({ error: error.message }, 500);
+        (data || []).forEach((c: any) => found.push(c));
+      }
+      const foundCodes = new Set(found.map((c: any) => c.client_code));
+      const notFound = codes.filter((c) => !foundCodes.has(c)).map((c) => ({ code: c, name: byCode[c].name }));
+      const plans: { id: string; upd: Record<string, any> }[] = [];
+      for (const c of found) {
+        const f = byCode[c.client_code];
+        const upd: Record<string, any> = {};
+        if (f.gate && f.gate !== (c.gate_code || '')) upd.gate_code = f.gate;
+        if (f.by && f.by !== (c.time_by || '')) upd.time_by = f.by;
+        if (f.nb && f.nb !== (c.time_not_before || '')) upd.time_not_before = f.nb;
+        const oldNote = (c.note || '').trim();
+        const generated = !oldNote || /^(Manleva|Orario)\b/.test(oldNote);
+        if (f.note && generated && f.note !== oldNote) upd.note = f.note;
+        if (Object.keys(upd).length) plans.push({ id: c.id, upd });
+      }
+      if (!body.dry_run) {
+        for (let i = 0; i < plans.length; i += 20) {
+          await Promise.all(plans.slice(i, i + 20).map((p) => supabase.from('fleet_clients')
+            .update({ ...p.upd, updated_at: new Date().toISOString() }).eq('id', p.id).eq('fleet_id', resolved.fleet.id)));
+        }
+      }
+      return json({ ok: true, dry_run: !!body.dry_run, in_file: codes.length, matched: found.length, to_update: plans.length, unchanged: found.length - plans.length, not_found_count: notFound.length, not_found: notFound.slice(0, 40) });
+    }
+
     if (action === 'fleet_delete_client') {
       const resolved = await requireFleet(body.slug, body.password, 'owner');
       if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
