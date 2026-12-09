@@ -2726,7 +2726,13 @@
     alreadyKnown.forEach(function (it) {
       dpInsertNewStop({
         id: uid(), deliveryItemId: it.id, fleetClientId: it.client_id || null, nome: it.client_name, indirizzo: it.address,
-        lat: it.client_lat, lon: it.client_lon, status: 'pending', scadenza: '', nonPrimaDi: '',
+        lat: it.client_lat, lon: it.client_lon, status: 'pending',
+        // Cerut direct ("sa adaugam si aici si... sa se imposteze"):
+        // datele puse de padron pe fisa clientului (ferestre orare,
+        // codice cancello, suna inainte) ajung acum automat si la
+        // oprirea soferului - exact campurile pe care el le putea
+        // completa doar de mana pana acum.
+        scadenza: it.client_time_by || '', nonPrimaDi: it.client_time_not_before || '',
         // Cerut direct ("cand apas butonul, pozitia nu s-a salvat
         // pentru totdeauna, doar pe acea zi"): coords_precise vine
         // acum de pe server (vezi fleet-data/driver_list_today_
@@ -2734,7 +2740,8 @@
         // a folosit deja "Usa posizione attuale" pierdea exact acel
         // steag a doua zi, desi lat/lon chiar ramasesera memorate.
         coordsPrecise: !!it.client_coords_precise,
-        telefono: it.client_phone || '', telefono2: it.client_phone2 || ''
+        telefono: it.client_phone || '', telefono2: it.client_phone2 || '',
+        codiceCancello: it.client_gate_code || '', chiamaPrimaMin: (it.client_call_before_min != null ? it.client_call_before_min : null)
       });
       addedAny = true;
     });
@@ -2750,8 +2757,10 @@
         if (!r.result) return; // indirizzo non geocodificabile — saltato, non blocca gli altri
         dpInsertNewStop({
           id: uid(), deliveryItemId: r.item.id, fleetClientId: r.item.client_id || null, nome: r.item.client_name, indirizzo: r.item.address,
-          lat: r.result.lat, lon: r.result.lon, status: 'pending', scadenza: '', nonPrimaDi: '',
-          telefono: r.item.client_phone || '', telefono2: r.item.client_phone2 || ''
+          lat: r.result.lat, lon: r.result.lon, status: 'pending',
+          scadenza: r.item.client_time_by || '', nonPrimaDi: r.item.client_time_not_before || '',
+          telefono: r.item.client_phone || '', telefono2: r.item.client_phone2 || '',
+          codiceCancello: r.item.client_gate_code || '', chiamaPrimaMin: (r.item.client_call_before_min != null ? r.item.client_call_before_min : null)
         });
         addedAny = true;
         // Memorat o singura data, pe fisa clientului - urmatoarele
