@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v690"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v691"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -1301,6 +1301,7 @@
     if (!document.hidden) loadTodayDeliveryBadge();
   });
   function renderConsegneOggi() {
+    consegneShowListAnyway = false;
     var el = document.getElementById('screen-consegne-oggi');
     var email = currentAccountEmail();
     // Cerut direct, gasit din captura reala trimisa de sofer:
@@ -1494,6 +1495,8 @@
     return state.deliveryRun.clients.filter(function (c) { return c.deliveryItemId && byId[c.deliveryItemId]; });
   }
 
+  var consegneShowListAnyway = false;
+
   function renderConsegneOggiList() {
     var listEl = document.getElementById('consegne-oggi-list');
     var warningEl = document.getElementById('consegne-oggi-warning');
@@ -1501,6 +1504,28 @@
     if (!todayDeliveryItems.length) {
       listEl.innerHTML = '<div style="color:var(--ink-soft,#9a9a9e);font-size:13px;">Nessuna consegna assegnata per oggi.</div>';
       if (warningEl) warningEl.innerHTML = '';
+      return;
+    }
+    // Cerut direct ("intrand in Consegne di oggi nu trebuie sa se deschida
+    // lista ca si cum totul ar fi incarcat; mai intai incarc fiecare client
+    // in parte, si DUPA vad lista intreaga"): cat timp NIMIC nu a fost
+    // inca pornit la Carico (toate randurile ramase sunt 'pending'), in
+    // locul listei apare un card mare care trimite la Carico. Imediat ce
+    // incarcarea a inceput sau s-a terminat, lista apare intreaga. Un
+    // link mic permite totusi vederea listei, ca sa nu existe fundatura.
+    var toLoad = todayDeliveryItems.filter(function (i) { return i.status !== 'delivered'; });
+    var nothingStarted = toLoad.length > 0 && toLoad.every(function (i) { return i.load_status === 'pending'; }) &&
+      !todayDeliveryItems.some(function (i) { return i.status === 'delivered' || i.status === 'not_delivered'; });
+    if (nothingStarted && !consegneShowListAnyway) {
+      if (warningEl) warningEl.innerHTML = '';
+      listEl.innerHTML = '<div style="background:linear-gradient(135deg,#E8542B,#C93F18);color:#fff;border-radius:20px;padding:22px 18px;text-align:center;box-shadow:0 6px 18px rgba(232,84,43,.35);">' +
+        '<div style="font-size:15px;font-weight:800;letter-spacing:1px;text-transform:uppercase;opacity:.95;">Prima il carico</div>' +
+        '<div style="font-size:54px;font-weight:900;line-height:1.05;margin:6px 0 2px;">' + toLoad.length + '</div>' +
+        '<div style="font-size:17px;font-weight:800;">' + (toLoad.length === 1 ? 'cliente da caricare' : 'clienti da caricare') + '</div>' +
+        '<div style="font-size:14px;font-weight:600;line-height:1.4;margin-top:12px;opacity:.97;">Premi <b>CARICO</b> e conferma i clienti uno per uno. Finito il carico, vedrai l\'elenco completo.</div></div>' +
+        '<div style="text-align:center;margin-top:12px;"><button type="button" id="consegne-show-list" style="background:none;border:none;color:var(--ink-soft);font-size:14px;font-weight:700;text-decoration:underline;padding:8px;">Mostra elenco comunque</button></div>';
+      var showBtn = document.getElementById('consegne-show-list');
+      if (showBtn) showBtn.addEventListener('click', function () { consegneShowListAnyway = true; renderConsegneOggiList(); });
       return;
     }
     var byId = {};
