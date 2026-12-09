@@ -1774,7 +1774,9 @@
     </select>
     <button type="button" class="btn btn-accent" id="zoneMapDrawBtn" style="padding:9px 14px;font-size:13px;">Disegna zona</button>
     <button type="button" class="btn btn-ghost" id="zoneMapCancelDrawBtn" style="padding:9px 14px;font-size:13px;display:none;">Annulla disegno</button>
+    <button type="button" class="btn btn-ghost" id="zoneMapApplyBtn" title="Assegna ai autisti tutti i clienti che cadono nelle zone disegnate" style="padding:9px 14px;font-size:13px;">Assegna clienti alle zone</button>
     <button type="button" class="btn btn-ghost" id="zoneMapCloseBtn" style="padding:9px 14px;font-size:13px;margin-left:auto;">Chiudi</button>
+    <div id="zoneMapStatus" style="flex-basis:100%;font-size:13px;font-weight:600;color:var(--ink-soft);min-height:0;"></div>
   </div>
   <!-- Legenda sofer -> culoare (cerut direct): mereu vizibila peste
        harta, ca sa se inteleaga dintr-o privire "pana unde este zona
@@ -4485,6 +4487,7 @@
         if (!res.ok) { document.getElementById('importClientsError').textContent = res.error || 'Errore durante l\'importazione.'; return; }
         document.getElementById('importClientsModalBackdrop').classList.remove('open');
         loadClients();
+        applyZonesToClients();
       });
     });
     document.getElementById('clientModalClose').addEventListener('click', function () {
@@ -4694,6 +4697,53 @@
       if (zoneMap) zoneMap.getCanvas().style.cursor = '';
     }
 
+    // Cerut direct ("clientii din acea zona sa se puna automat dupa
+    // acel sofer, chiar si fara sa incarc documentul din nou"): dupa
+    // fiecare zona salvata sau stearsa (si dupa importul clientilor)
+    // serverul pune clientii care cad in zone la soferul zonei. Comunele
+    // noi se localizeaza in portii, deci pagina repeta cererea cat timp
+    // mai sunt comune de localizat; dupa prima rulare totul e instant.
+    var zoneApplyRunning = false;
+    function applyZonesToClients() {
+      if (zoneApplyRunning) return Promise.resolve();
+      zoneApplyRunning = true;
+      var statusEl = document.getElementById('zoneMapStatus');
+      var tot = { c: 0, u: 0, i: 0 };
+      function setStatus(t, bad) {
+        if (!statusEl) return;
+        statusEl.textContent = t;
+        statusEl.style.color = bad ? 'var(--danger)' : 'var(--accent)';
+      }
+      setStatus('Assegno i clienti alle zone…');
+      function step(n) {
+        return call({ action: 'fleet_apply_zone_polygons', slug: slug, password: password }).then(function (res) {
+          if (!res || !res.ok) throw new Error((res && (res.error || res.reason)) || 'errore');
+          tot.c += res.clients_assigned || 0;
+          tot.u += res.clients_unassigned || 0;
+          tot.i += res.items_assigned || 0;
+          if (res.remaining > 0 && n < 14) {
+            setStatus('Assegno i clienti alle zone… (' + res.remaining + ' comuni da localizzare)');
+            return step(n + 1);
+          }
+          return res;
+        });
+      }
+      return step(0).then(function (res) {
+        zoneApplyRunning = false;
+        var msg = 'Clienti assegnati alle zone: ' + tot.c;
+        if (tot.i) msg += ' · consegne di oggi: ' + tot.i;
+        if (tot.u) msg += ' · liberati: ' + tot.u;
+        if (res.unresolved) msg += ' · ' + res.unresolved + ' senza posizione sulla mappa';
+        if (res.remaining > 0) msg += ' · alcune comuni non ancora localizzate: premi di nuovo il pulsante';
+        setStatus(msg);
+        if (typeof loadClients === 'function') loadClients();
+        if (typeof loadBorderoloView === 'function') loadBorderoloView();
+      }).catch(function (e) {
+        zoneApplyRunning = false;
+        setStatus('Assegnazione non riuscita: ' + (e && e.message ? e.message : 'errore') + '. Premi "Assegna clienti alle zone" per riprovare.', true);
+      });
+    }
+
     function zoneMapFinishPolygon() {
       var driverEmail = document.getElementById('zoneMapDriverSelect').value;
       var points = zoneMapDrawPoints.slice();
@@ -4707,6 +4757,7 @@
       call({ action: 'fleet_save_zone_polygon', slug: slug, password: password, driver_email: driverEmail, polygon: points }).then(function (res) {
         if (!res.ok) { alert('Zona NON salvata: ' + (res.error || 'errore sconosciuto') + '. Riprova.'); return; }
         loadZonePolygons().then(zoneMapRenderPolygons);
+        applyZonesToClients();
       });
     }
 
@@ -4817,11 +4868,13 @@
         if (confirm('Eliminare la zona di ' + (f.properties.label || '') + '?')) {
           call({ action: 'fleet_delete_zone_polygon', slug: slug, password: password, polygon_id: f.properties.id }).then(function () {
             loadZonePolygons().then(zoneMapRenderPolygons);
+            applyZonesToClients();
           });
         }
       });
     }
 
+    document.getElementById('zoneMapApplyBtn').addEventListener('click', applyZonesToClients);
     document.getElementById('openZoneMapBtn').addEventListener('click', function () {
       var sel = document.getElementById('zoneMapDriverSelect');
       sel.innerHTML = '<option value="">— autista —</option>';
