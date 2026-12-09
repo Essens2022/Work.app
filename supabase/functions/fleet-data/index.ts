@@ -2360,7 +2360,7 @@ Deno.serve(async (req) => {
       // niciodata pana la soferi - adaugat explicit aici, acelasi tipar
       // ca lat/lon de mai jos. phone2 e al doilea numar posibil,
       // acelasi tipar ca telefono/telefono2 din aplicatia soferului.
-      const { data, error } = await supabase.from('fleet_delivery_items').select('*, fleet_clients(address, city, cap, province, assigned_driver_email, lat, lon, phone, phone2, gate_code, call_before_min, time_not_before, time_by)')
+      const { data, error } = await supabase.from('fleet_delivery_items').select('*, fleet_clients(address, city, cap, province, assigned_driver_email, assignment_source, lat, lon, phone, phone2, gate_code, call_before_min, time_not_before, time_by)')
         .eq('fleet_id', link.fleet_id).eq('delivery_date', deliveryDate)
         .order('client_name');
       if (error) return json({ error: error.message }, 500);
@@ -2371,9 +2371,16 @@ Deno.serve(async (req) => {
           // comuna decat a clientului, cu regula de zona proprie) ramane
           // la soferul ales la import PENTRU ACEL RAND - asignarea live
           // a clientului decide doar randurile fara override, ca inainte.
+          // Cerut direct ("la sofer arata 26, in administrare 18"): pentru un
+          // client pus pe zona (zone_map) decide randul de livrare insusi -
+          // locul de livrare in afara zonei il elibereaza (ramane fara
+          // sofer) si nu mai ajunge la sofer doar pentru ca SEDIUL
+          // clientului e in zona lui. Clientii alesi manual raman cititi
+          // live din fisa clientului, ca inainte.
+          const clRow = it.fleet_clients;
           const liveAssigned = it.assignment_override
             ? it.assigned_driver_email
-            : (it.fleet_clients ? it.fleet_clients.assigned_driver_email : it.assigned_driver_email);
+            : ((clRow && clRow.assignment_source !== 'zone_map') ? clRow.assigned_driver_email : it.assigned_driver_email);
           return liveAssigned === accountEmail;
         })
         .map((it: any) => {
