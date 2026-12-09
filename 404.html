@@ -4096,6 +4096,7 @@
         lastClients = res.clients;
         renderClients(lastClients);
         renderClientsByDriver(lastClients);
+        loadZonePolygons().then(function () { if (lastClients) renderClientsByDriver(lastClients); });
       });
     }
     document.getElementById('clientSearchInput').addEventListener('input', function () { if (lastClients) { renderClients(lastClients); renderClientsByDriver(lastClients); } });
@@ -4144,16 +4145,33 @@
           unassigned.push(c);
         }
       });
-      var html = '<div class="clients-driver-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;">';
+      var zoneEmails = {};
+      (lastZonePolygons || []).forEach(function (p) { if (Array.isArray(p.polygon) && p.polygon.length >= 3) zoneEmails[p.driver_email] = true; });
+      var nAssigned = clients.length - unassigned.length;
+      var html = '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;padding:14px 16px;background:var(--surface);border:1px solid var(--line);border-radius:16px;">' +
+        '<div style="font-weight:800;font-size:15px;">' + clients.length + ' clienti</div>' +
+        '<span class="chip" style="background:rgba(60,184,120,.18);color:#1f8f55;font-weight:800;">' + nAssigned + ' assegnati</span>' +
+        '<span class="chip" style="background:rgba(217,164,65,.22);color:#9a6a00;font-weight:800;">' + unassigned.length + ' da assegnare</span>' +
+        '<button type="button" id="clientsApplyZonesBtn" class="btn-primary" style="margin-left:auto;padding:10px 16px;font-weight:800;">Assegna clienti alle zone</button>' +
+        '<div id="clientsZoneStatus" style="flex-basis:100%;font-size:13px;font-weight:700;color:var(--accent);min-height:0;"></div>' +
+      '</div>';
+      html += '<div class="clients-driver-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;">';
       Object.keys(groups).forEach(function (email) {
         var g = groups[email];
+        var zcol = zoneEmails[email] ? zoneMapColorForDriver(email) : null;
+        var nZone = g.clients.filter(function (c) { return c.assignment_source === 'zone_map'; }).length;
+        var nManual = g.clients.length - nZone;
         var driverNameMatches = !q || g.name.toLowerCase().indexOf(q) >= 0;
         var matchingClients = driverNameMatches ? g.clients : g.clients.filter(matches);
         if (!matchingClients.length) return; // niciun client si nici numele soferului nu se potriveste cautarii - cardul nu apare
-        html += '<div class="client-driver-card" data-driver-email="' + esc(email) + '" style="background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px;cursor:pointer;">' +
+        html += '<div class="client-driver-card" data-driver-email="' + esc(email) + '" style="background:var(--surface);border:1px solid var(--line);' + (zcol ? 'border-left:6px solid ' + zcol + ';' : '') + 'border-radius:16px;padding:18px;cursor:pointer;">' +
           '<div style="width:40px;height:40px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:800;margin-bottom:10px;">' + esc(initials(g.name)) + '</div>' +
           '<b style="font-size:15px;display:block;">' + esc(g.name) + '</b>' +
-          '<span style="color:var(--ink-soft);font-size:12px;">' + matchingClients.length + (matchingClients.length === 1 ? ' cliente' : ' clienti') + '</span>' +
+          '<span style="color:var(--ink);font-size:14px;font-weight:800;">' + matchingClients.length + (matchingClients.length === 1 ? ' cliente' : ' clienti') + '</span>' +
+          '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">' +
+            (zcol ? '<span class="chip" style="background:' + zcol + ';color:#fff;font-weight:800;">● Zona ' + zoneMapColorNameForDriver(email) + (nZone ? ' · ' + nZone + ' clienti' : '') + '</span>' : '<span class="chip" style="background:var(--line);color:var(--ink-soft);">Nessuna zona</span>') +
+            (nManual && zcol ? '<span class="chip" style="background:rgba(60,184,120,.18);color:#1f8f55;font-weight:700;">' + nManual + ' scelti a mano</span>' : '') +
+          '</div>' +
         '</div>';
       });
       var matchingUnassigned = unassigned.filter(matches);
@@ -4170,6 +4188,9 @@
       el.querySelectorAll('.client-driver-card').forEach(function (card) {
         card.addEventListener('click', function () { openDriverClientsModal(card.dataset.driverEmail); });
       });
+      var applyBtn = document.getElementById('clientsApplyZonesBtn');
+      if (applyBtn) applyBtn.addEventListener('click', function () { applyZonesToClients(); });
+      if (lastZoneStatusText) { var zs = document.getElementById('clientsZoneStatus'); if (zs) zs.textContent = lastZoneStatusText; }
     }
 
     var driverModalSelecting = false;
@@ -4645,6 +4666,11 @@
       });
     }
 
+    var ZONE_MAP_COLOR_NAMES = ['verde', 'blu', 'smeraldo', 'ambra', 'viola', 'rosa', 'turchese', 'grigio'];
+    function zoneMapColorNameForDriver(email) {
+      return ZONE_MAP_COLOR_NAMES[ZONE_MAP_COLORS.indexOf(zoneMapColorForDriver(email))] || '';
+    }
+
     function zoneMapColorForDriver(email) {
       var emails = currentDrivers.map(function (d) { return d.account_email; });
       var idx = emails.indexOf(email);
@@ -4704,15 +4730,19 @@
     // noi se localizeaza in portii, deci pagina repeta cererea cat timp
     // mai sunt comune de localizat; dupa prima rulare totul e instant.
     var zoneApplyRunning = false;
+    var lastZoneStatusText = '';
     function applyZonesToClients() {
       if (zoneApplyRunning) return Promise.resolve();
       zoneApplyRunning = true;
       var statusEl = document.getElementById('zoneMapStatus');
       var tot = { c: 0, u: 0, i: 0 };
       function setStatus(t, bad) {
-        if (!statusEl) return;
-        statusEl.textContent = t;
-        statusEl.style.color = bad ? 'var(--danger)' : 'var(--accent)';
+        lastZoneStatusText = t;
+        [statusEl, document.getElementById('clientsZoneStatus')].forEach(function (el) {
+          if (!el) return;
+          el.textContent = t;
+          el.style.color = bad ? 'var(--danger)' : 'var(--accent)';
+        });
       }
       setStatus('Assegno i clienti alle zone…');
       function step(n) {
@@ -4730,7 +4760,7 @@
       }
       return step(0).then(function (res) {
         zoneApplyRunning = false;
-        var msg = 'Clienti assegnati alle zone: ' + tot.c;
+        var msg = tot.c || tot.u ? 'Clienti assegnati alle zone: ' + tot.c : 'Tutto aggiornato: i clienti nelle zone sono già assegnati';
         if (tot.i) msg += ' · consegne di oggi: ' + tot.i;
         if (tot.u) msg += ' · liberati: ' + tot.u;
         if (res.unresolved) msg += ' · ' + res.unresolved + ' senza posizione sulla mappa';
@@ -4894,7 +4924,7 @@
         chipEl.type = 'button';
         chipEl.className = 'zone-legend-chip';
         chipEl.dataset.email = d.account_email;
-        chipEl.innerHTML = '<span style="width:12px;height:12px;border-radius:50%;background:' + zoneMapColorForDriver(d.account_email) + ';flex:none;display:inline-block;"></span>' + esc(d.nome || d.account_email);
+        chipEl.innerHTML = '<span style="width:12px;height:12px;border-radius:50%;background:' + zoneMapColorForDriver(d.account_email) + ';flex:none;display:inline-block;"></span>' + esc(d.nome || d.account_email) + ' <span style="opacity:.7;font-weight:600;">· ' + zoneMapColorNameForDriver(d.account_email) + '</span>';
         chipEl.addEventListener('click', function () {
           document.getElementById('zoneMapDriverSelect').value = d.account_email;
           zoneMapSyncLegend();
