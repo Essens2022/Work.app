@@ -1324,47 +1324,74 @@ Deno.serve(async (req) => {
     // fleet_geo_cache - dupa primele borderouri, practic nicio cerere
     // noua. Plafon mic per apel (Nominatim cere maxim ~1 cerere/sec);
     // comunele ramase se completeaza singure la apelurile urmatoare.
-    async function geocodePlaces(places: { comune?: string | null; cap?: string | null; province?: string | null }[]) {
+    async function geocodePlacesDetailed(places: { comune?: string | null; cap?: string | null; province?: string | null }[], maxGroups = 20) {
       const keys = Array.from(new Set(
         places
           .filter((p) => (p.comune || '').toString().trim())
           .map((p) => geoPlaceKey((p.comune || '') as string, (p.cap || '') as string, (p.province || '') as string))
       ));
       const result: Record<string, { lat: number; lon: number }> = {};
-      if (!keys.length) return result;
-      const { data: cached } = await supabase.from('fleet_geo_cache').select('key, lat, lon').in('key', keys);
-      (cached || []).forEach((c: any) => { if (c.lat != null && c.lon != null) result[c.key] = { lat: c.lat, lon: c.lon }; });
-      const cachedKeys = new Set((cached || []).map((c: any) => c.key));
-      const misses = keys.filter((k) => !cachedKeys.has(k));
-      const toFetch = misses.slice(0, 20);
-      for (const key of toFetch) {
-        const parts = key.split('|');
-        const comune = parts[0];
-        const cap = parts[1];
-        try {
-          const params = new URLSearchParams({ format: 'json', limit: '1', countrycodes: 'it', city: comune });
-          if (cap) params.set('postalcode', cap);
-          const res = await fetch('https://nominatim.openstreetmap.org/search?' + params.toString(), {
-            headers: { 'User-Agent': 'ADB-Smart-Fleet/1.0 (info@adbsmart.it)' },
-          });
-          if (res.ok) {
-            const found = await res.json();
-            if (Array.isArray(found) && found.length) {
-              const lat = Number(found[0].lat);
-              const lon = Number(found[0].lon);
-              if (isFinite(lat) && isFinite(lon)) {
-                result[key] = { lat, lon };
-                await supabase.from('fleet_geo_cache').upsert(
-                  { key, lat, lon, label: found[0].display_name ? String(found[0].display_name).slice(0, 300) : null },
-                  { onConflict: 'key' }
-                );
-              }
-            }
-          }
-          await new Promise((r) => setTimeout(r, 1100));
-        } catch (_e) { /* comuna ramane negeocodificata - se reincearca la urmatorul apel */ }
+      if (!keys.length) return { points: result, remaining: 0 };
+      const cachedKeys = new Set<string>();
+      for (let i = 0; i < keys.length; i += 40) {
+        const { data: cached } = await supabase.from('fleet_geo_cache').select('key, lat, lon').in('key', keys.slice(i, i + 40));
+        (cached || []).forEach((c: any) => {
+          cachedKeys.add(c.key);
+          if (c.lat != null && c.lon != null) result[c.key] = { lat: c.lat, lon: c.lon };
+        });
       }
-      return result;
+      const misses = keys.filter((k) => !cachedKeys.has(k));
+      // Aceeasi comuna cu mai multe CAP-uri se cauta O SINGURA data
+      // (cautarea e dupa comuna + provincie, CAP-ul nu mai ajuta si
+      // uneori strica potrivirea) si rezultatul se memoreaza pentru
+      // toate cheile ei.
+      const groups: Record<string, string[]> = {};
+      misses.forEach((k) => {
+        const parts = k.split('|');
+        const gk = parts[0] + '|' + (parts[2] || '');
+        (groups[gk] = groups[gk] || []).push(k);
+      });
+      const tried = new Set<string>();
+      const groupEntries = Object.entries(groups).slice(0, maxGroups);
+      for (const [gk, ks] of groupEntries) {
+        const [comune, province] = gk.split('|');
+        const queries = [province ? comune + ', ' + province.toUpperCase() + ', Italia' : comune + ', Italia'];
+        if (province) queries.push(comune + ', Italia');
+        let found: any = null;
+        let httpOk = false;
+        let stop = false;
+        try {
+          for (const q of queries) {
+            const params = new URLSearchParams({ format: 'json', limit: '1', countrycodes: 'it', q });
+            const res = await fetch('https://nominatim.openstreetmap.org/search?' + params.toString(), {
+              headers: { 'User-Agent': 'ADB-Smart-Fleet/1.0 (info@adbsmart.it)' },
+            });
+            if (res.status === 429 || res.status === 403) { stop = true; break; }
+            if (!res.ok) break;
+            httpOk = true;
+            const arr = await res.json();
+            await new Promise((r) => setTimeout(r, 1100));
+            if (Array.isArray(arr) && arr.length) { found = arr[0]; break; }
+          }
+        } catch (_e) { /* se reincearca la urmatorul apel */ }
+        if (stop) break;
+        if (!httpOk) continue;
+        const lat = found ? Number(found.lat) : NaN;
+        const lon = found ? Number(found.lon) : NaN;
+        const ok = found && isFinite(lat) && isFinite(lon);
+        const rows = ks.map((key) => ({
+          key,
+          lat: ok ? lat : null,
+          lon: ok ? lon : null,
+          label: ok ? (found.display_name ? String(found.display_name).slice(0, 300) : null) : 'not_found',
+        }));
+        await supabase.from('fleet_geo_cache').upsert(rows, { onConflict: 'key' });
+        ks.forEach((k) => { tried.add(k); if (ok) result[k] = { lat, lon }; });
+      }
+      return { points: result, remaining: misses.filter((k) => !tried.has(k)).length };
+    }
+    async function geocodePlaces(places: { comune?: string | null; cap?: string | null; province?: string | null }[]) {
+      return (await geocodePlacesDetailed(places, 20)).points;
     }
 
     if (action === 'fleet_list_zone_polygons') {
@@ -1413,6 +1440,115 @@ Deno.serve(async (req) => {
       const { error } = await supabase.from('fleet_zone_polygons').delete().eq('id', body.polygon_id).eq('fleet_id', resolved.fleet.id);
       if (error) return json({ error: error.message }, 500);
       return json({ ok: true });
+    }
+
+    // Cerut direct ("clientii din acea zona sa se puna automat dupa
+    // acel sofer, chiar si fara sa incarc documentul din nou"): pune
+    // fiecare client (si fiecare livrare viitoare nepreluata) la
+    // soferul zonei desenate in care cade. Se poate apela de mai multe
+    // ori la rand (pagina o repeta cat timp "remaining" > 0): comunele
+    // noi se geocodifica in portii mici, iar cele deja memorate sunt
+    // instantanee. NU atinge clientii alesi manual de administrator
+    // (assignment_source 'manual'/'history') si nici livrarile cu
+    // sofer ales explicit; clientii deja puse de o zona (zone_map) se
+    // recalculeaza - daca zona a fost stearsa, raman din nou nealocati.
+    // La suprapunere: soferul cu cei mai putini clienti; la egalitate,
+    // zona mai mica.
+    if (action === 'fleet_apply_zone_polygons') {
+      const resolved = await requireFleet(body.slug, body.password, 'owner');
+      if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
+      const fleetId = resolved.fleet.id;
+      const { data: polyRows } = await supabase.from('fleet_zone_polygons').select('id, driver_email, polygon').eq('fleet_id', fleetId);
+      const zonePolygons = (polyRows || []).filter((p: any) => Array.isArray(p.polygon) && p.polygon.length >= 3);
+      const todayRome = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
+      const { data: clients, error: cErr } = await supabase.from('fleet_clients')
+        .select('id, comune, city, cap, province, lat, lon, assigned_driver_email, assignment_source')
+        .eq('fleet_id', fleetId).range(0, 9999);
+      if (cErr) return json({ error: cErr.message }, 500);
+      const { data: items, error: iErr } = await supabase.from('fleet_delivery_items')
+        .select('id, delivery_comune, delivery_cap, delivery_province, assigned_driver_email, assignment_override')
+        .eq('fleet_id', fleetId).eq('status', 'pending').gte('delivery_date', todayRome).range(0, 9999);
+      if (iErr) return json({ error: iErr.message }, 500);
+
+      const clientPlace = (c: any) => ({ comune: c.comune || c.city, cap: c.cap, province: c.province });
+      const itemPlace = (i: any) => ({ comune: i.delivery_comune, cap: i.delivery_cap, province: i.delivery_province });
+      const geo = zonePolygons.length
+        ? await geocodePlacesDetailed([...(clients || []).map(clientPlace), ...(items || []).map(itemPlace)], 25)
+        : { points: {} as Record<string, { lat: number; lon: number }>, remaining: 0 };
+      const pointFor = (pl: any) => geo.points[geoPlaceKey((pl.comune || '') as string, (pl.cap || '') as string, (pl.province || '') as string)];
+
+      const decide = (cands: any[], stops: Record<string, number>): string | null => {
+        const byDriver: Record<string, number> = {};
+        cands.forEach((p: any) => {
+          const area = polygonArea(p.polygon);
+          if (byDriver[p.driver_email] === undefined || area < byDriver[p.driver_email]) byDriver[p.driver_email] = area;
+        });
+        const drivers = Object.keys(byDriver).sort((x, y) => {
+          const diff = (stops[x] || 0) - (stops[y] || 0);
+          return diff || byDriver[x] - byDriver[y];
+        });
+        return drivers.length ? drivers[0] : null;
+      };
+
+      // Clienti
+      const clientStops: Record<string, number> = {};
+      (clients || []).forEach((c: any) => {
+        if (c.assigned_driver_email && ['manual', 'history'].includes(c.assignment_source)) clientStops[c.assigned_driver_email] = (clientStops[c.assigned_driver_email] || 0) + 1;
+      });
+      const clientsToDriver: Record<string, string[]> = {};
+      const clientsToUnassign: string[] = [];
+      let unresolved = 0;
+      (clients || []).filter((c: any) => ['pending', 'comune', 'zone_map'].includes(c.assignment_source)).forEach((c: any) => {
+        const pt = (c.lat != null && c.lon != null) ? { lat: Number(c.lat), lon: Number(c.lon) } : pointFor(clientPlace(c));
+        if (!pt && zonePolygons.length) { unresolved++; return; }
+        const drv = pt ? decide(zonePolygons.filter((p: any) => pointInPolygon(pt.lat, pt.lon, p.polygon)), clientStops) : null;
+        if (drv) {
+          clientStops[drv] = (clientStops[drv] || 0) + 1;
+          if (c.assigned_driver_email !== drv || c.assignment_source !== 'zone_map') (clientsToDriver[drv] = clientsToDriver[drv] || []).push(c.id);
+        } else if (c.assignment_source === 'zone_map') {
+          clientsToUnassign.push(c.id);
+        }
+      });
+      let clientsAssigned = 0;
+      const now = new Date().toISOString();
+      for (const [drv, ids] of Object.entries(clientsToDriver)) {
+        for (let i = 0; i < ids.length; i += 100) {
+          const { error } = await supabase.from('fleet_clients')
+            .update({ assigned_driver_email: drv, assignment_source: 'zone_map', updated_at: now })
+            .eq('fleet_id', fleetId).in('id', ids.slice(i, i + 100));
+          if (error) return json({ error: error.message }, 500);
+        }
+        clientsAssigned += ids.length;
+      }
+      for (let i = 0; i < clientsToUnassign.length; i += 100) {
+        await supabase.from('fleet_clients')
+          .update({ assigned_driver_email: null, assignment_source: 'pending', updated_at: now })
+          .eq('fleet_id', fleetId).in('id', clientsToUnassign.slice(i, i + 100));
+      }
+
+      // Livrari viitoare nepreluate (fara sofer ales explicit)
+      const itemStops: Record<string, number> = {};
+      (items || []).forEach((i: any) => { if (i.assigned_driver_email) itemStops[i.assigned_driver_email] = (itemStops[i.assigned_driver_email] || 0) + 1; });
+      const itemsToDriver: Record<string, string[]> = {};
+      (items || []).filter((i: any) => !i.assigned_driver_email && !i.assignment_override).forEach((i: any) => {
+        const pt = pointFor(itemPlace(i));
+        if (!pt) return;
+        const drv = decide(zonePolygons.filter((p: any) => pointInPolygon(pt.lat, pt.lon, p.polygon)), itemStops);
+        if (!drv) return;
+        itemStops[drv] = (itemStops[drv] || 0) + 1;
+        (itemsToDriver[drv] = itemsToDriver[drv] || []).push(i.id);
+      });
+      let itemsAssigned = 0;
+      for (const [drv, ids] of Object.entries(itemsToDriver)) {
+        for (let i = 0; i < ids.length; i += 100) {
+          const { error } = await supabase.from('fleet_delivery_items')
+            .update({ assigned_driver_email: drv, assignment_override: true, updated_at: now })
+            .eq('fleet_id', fleetId).in('id', ids.slice(i, i + 100));
+          if (error) return json({ error: error.message }, 500);
+        }
+        itemsAssigned += ids.length;
+      }
+      return json({ ok: true, clients_assigned: clientsAssigned, clients_unassigned: clientsToUnassign.length, items_assigned: itemsAssigned, remaining: geo.remaining, unresolved });
     }
 
     // Folosit de pagina flotei (previzualizarea borderoului) ca sa
