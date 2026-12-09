@@ -1324,71 +1324,85 @@ Deno.serve(async (req) => {
     // fleet_geo_cache - dupa primele borderouri, practic nicio cerere
     // noua. Plafon mic per apel (Nominatim cere maxim ~1 cerere/sec);
     // comunele ramase se completeaza singure la apelurile urmatoare.
-    async function geocodePlacesDetailed(places: { comune?: string | null; cap?: string | null; province?: string | null }[], maxGroups = 20) {
-      const keys = Array.from(new Set(
-        places
-          .filter((p) => (p.comune || '').toString().trim())
-          .map((p) => geoPlaceKey((p.comune || '') as string, (p.cap || '') as string, (p.province || '') as string))
-      ));
+    // Pozitia comunelor vine dintr-un fisier OFICIAL propriu (centrul
+    // fiecarei comune, date ISTAT/openpolis), nu de la un serviciu
+    // extern: serviciul extern (Nominatim) blocheaza serverele cloud,
+    // iar o aplicatie de lucru nu poate depinde de asa ceva. Fisierul
+    // se incarca o singura data per instanta si ramane in memorie.
+    const COMUNI_URLS = [
+      'https://raw.githubusercontent.com/Essens2022/Work.app/main/supabase/functions/fleet-data/comuni-centroids.json',
+      'https://adbsmart.it/supabase/functions/fleet-data/comuni-centroids.json',
+    ];
+    let comuniCache: Record<string, Record<string, [number, number]>> | null = null;
+    const normPlace = (s: string) => (s || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+    // Localitati/cartiere frecvente care nu sunt comune de sine statatoare
+    const PLACE_ALIASES: Record<string, string> = {
+      reggioemilia: 'reggionellemilia', santostinodilivenza: 'sanstinodilivenza', sottomarinadichioggia: 'chioggia', sottomarina: 'chioggia',
+      mestre: 'venezia', marghera: 'venezia', margheradivenezia: 'venezia', favaroveneto: 'venezia', zelarino: 'venezia', chirignago: 'venezia',
+      carpenedo: 'venezia', malcontenta: 'venezia', lido: 'venezia', lidodivenezia: 'venezia', murano: 'venezia', burano: 'venezia',
+      postiomadipaese: 'paese', dossondicasier: 'casier', quintodivalpantena: 'verona',
+      casellediselvazzano: 'selvazzanodentro', basaldellacampoformido: 'campoformido', lughettocampagnalupia: 'campagnalupia',
+      castelminiodiresana: 'resana', gardolo: 'trento', camindipadova: 'padova', rustegadicamposampiero: 'camposampiero',
+      santamargheritadadige: 'este', santangelopiovedisacc: 'santangelodipiovedisacco',
+    };
+    async function loadComuni() {
+      if (comuniCache) return comuniCache;
+      for (const url of COMUNI_URLS) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (data && typeof data === 'object') { comuniCache = data; return comuniCache; }
+        } catch (_e) { /* urmatoarea adresa */ }
+      }
+      return null;
+    }
+    function lookupComune(comune: string, province: string, table: Record<string, Record<string, [number, number]>>) {
+      let n = normPlace(comune);
+      if (!n) return null;
+      if (PLACE_ALIASES[n]) n = PLACE_ALIASES[n];
+      const pr = (province || '').toString().trim().toLowerCase();
+      const provs = pr && table[pr] ? [pr] : Object.keys(table);
+      for (const p of provs) { const hit = table[p][n]; if (hit) return hit; }
+      // nume trunchiate in documente (ex. "San Giorgio delle Pertich")
+      if (n.length >= 18) {
+        for (const p of provs) {
+          const k = Object.keys(table[p]).find((x) => x.startsWith(n));
+          if (k) return table[p][k];
+        }
+      }
+      return null;
+    }
+    async function geocodePlacesDetailed(places: { comune?: string | null; cap?: string | null; province?: string | null }[], _maxGroups = 20) {
+      const wanted = new Map<string, { comune: string; province: string }>();
+      places
+        .filter((p) => (p.comune || '').toString().trim())
+        .forEach((p) => {
+          const key = geoPlaceKey((p.comune || '') as string, (p.cap || '') as string, (p.province || '') as string);
+          if (!wanted.has(key)) wanted.set(key, { comune: (p.comune || '') as string, province: (p.province || '') as string });
+        });
+      const keys = Array.from(wanted.keys());
       const result: Record<string, { lat: number; lon: number }> = {};
-      if (!keys.length) return { points: result, remaining: 0 };
-      const cachedKeys = new Set<string>();
+      if (!keys.length) return { points: result, remaining: 0, geo_error: false };
+      // Pozitii memorate de mana/anterior (au prioritate)
       for (let i = 0; i < keys.length; i += 40) {
         const { data: cached } = await supabase.from('fleet_geo_cache').select('key, lat, lon').in('key', keys.slice(i, i + 40));
         (cached || []).forEach((c: any) => {
-          cachedKeys.add(c.key);
           if (c.lat != null && c.lon != null) result[c.key] = { lat: c.lat, lon: c.lon };
         });
       }
-      const misses = keys.filter((k) => !cachedKeys.has(k));
-      // Aceeasi comuna cu mai multe CAP-uri se cauta O SINGURA data
-      // (cautarea e dupa comuna + provincie, CAP-ul nu mai ajuta si
-      // uneori strica potrivirea) si rezultatul se memoreaza pentru
-      // toate cheile ei.
-      const groups: Record<string, string[]> = {};
-      misses.forEach((k) => {
-        const parts = k.split('|');
-        const gk = parts[0] + '|' + (parts[2] || '');
-        (groups[gk] = groups[gk] || []).push(k);
-      });
-      const tried = new Set<string>();
-      const groupEntries = Object.entries(groups).slice(0, maxGroups);
-      for (const [gk, ks] of groupEntries) {
-        const [comune, province] = gk.split('|');
-        const queries = [province ? comune + ', ' + province.toUpperCase() + ', Italia' : comune + ', Italia'];
-        if (province) queries.push(comune + ', Italia');
-        let found: any = null;
-        let httpOk = false;
-        let stop = false;
-        try {
-          for (const q of queries) {
-            const params = new URLSearchParams({ format: 'json', limit: '1', countrycodes: 'it', q });
-            const res = await fetch('https://nominatim.openstreetmap.org/search?' + params.toString(), {
-              headers: { 'User-Agent': 'ADB-Smart-Fleet/1.0 (info@adbsmart.it)' },
-            });
-            if (res.status === 429 || res.status === 403) { stop = true; break; }
-            if (!res.ok) break;
-            httpOk = true;
-            const arr = await res.json();
-            await new Promise((r) => setTimeout(r, 1100));
-            if (Array.isArray(arr) && arr.length) { found = arr[0]; break; }
-          }
-        } catch (_e) { /* se reincearca la urmatorul apel */ }
-        if (stop) break;
-        if (!httpOk) continue;
-        const lat = found ? Number(found.lat) : NaN;
-        const lon = found ? Number(found.lon) : NaN;
-        const ok = found && isFinite(lat) && isFinite(lon);
-        const rows = ks.map((key) => ({
-          key,
-          lat: ok ? lat : null,
-          lon: ok ? lon : null,
-          label: ok ? (found.display_name ? String(found.display_name).slice(0, 300) : null) : 'not_found',
-        }));
-        await supabase.from('fleet_geo_cache').upsert(rows, { onConflict: 'key' });
-        ks.forEach((k) => { tried.add(k); if (ok) result[k] = { lat, lon }; });
+      const misses = keys.filter((k) => !result[k]);
+      let geoError = false;
+      if (misses.length) {
+        const table = await loadComuni();
+        if (!table) geoError = true;
+        else misses.forEach((k) => {
+          const w = wanted.get(k)!;
+          const hit = lookupComune(w.comune, w.province, table);
+          if (hit) result[k] = { lat: hit[0], lon: hit[1] };
+        });
       }
-      return { points: result, remaining: misses.filter((k) => !tried.has(k)).length };
+      return { points: result, remaining: 0, geo_error: geoError };
     }
     async function geocodePlaces(places: { comune?: string | null; cap?: string | null; province?: string | null }[]) {
       return (await geocodePlacesDetailed(places, 20)).points;
@@ -1474,7 +1488,7 @@ Deno.serve(async (req) => {
       const itemPlace = (i: any) => ({ comune: i.delivery_comune, cap: i.delivery_cap, province: i.delivery_province });
       const geo = zonePolygons.length
         ? await geocodePlacesDetailed([...(clients || []).map(clientPlace), ...(items || []).map(itemPlace)], 25)
-        : { points: {} as Record<string, { lat: number; lon: number }>, remaining: 0 };
+        : { points: {} as Record<string, { lat: number; lon: number }>, remaining: 0, geo_error: false };
       const pointFor = (pl: any) => geo.points[geoPlaceKey((pl.comune || '') as string, (pl.cap || '') as string, (pl.province || '') as string)];
 
       const decide = (cands: any[], stops: Record<string, number>): string | null => {
@@ -1548,7 +1562,7 @@ Deno.serve(async (req) => {
         }
         itemsAssigned += ids.length;
       }
-      return json({ ok: true, clients_assigned: clientsAssigned, clients_unassigned: clientsToUnassign.length, items_assigned: itemsAssigned, remaining: geo.remaining, unresolved });
+      return json({ ok: true, clients_assigned: clientsAssigned, clients_unassigned: clientsToUnassign.length, items_assigned: itemsAssigned, remaining: geo.remaining, unresolved, geo_error: !!geo.geo_error });
     }
 
     // Folosit de pagina flotei (previzualizarea borderoului) ca sa
