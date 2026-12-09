@@ -4035,6 +4035,7 @@
     function assignmentBadge(client) {
       if (client.assignment_source === 'manual') return '<span class="chip" style="background:rgba(60,184,120,.15);color:#3CB878;">Manuale</span>';
       if (client.assignment_source === 'history') return '<span class="chip" style="background:rgba(60,184,120,.15);color:#3CB878;">Cronologia</span>';
+      if (client.assigned_driver_email && client.assignment_source === 'zone_map') return '<span class="chip" style="background:rgba(60,184,120,.18);color:#1F8A55;">Assegnato (zona)</span>';
       if (client.assigned_driver_email) return '<span class="chip" style="background:rgba(242,165,65,.18);color:var(--warn);">Da confermare</span>';
       return '<span class="chip">Non assegnato</span>';
     }
