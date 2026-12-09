@@ -1491,6 +1491,15 @@ Deno.serve(async (req) => {
           phone: (r.phone || '').trim() || null,
           phone2: (r.phone2 || '').trim() || null,
           note: r.note !== undefined ? ((r.note || '').toString().slice(0, 500) || null) : undefined,
+          // Cerut direct ("soferul... are posibilitatea acolo sa adauge
+          // mai multe date, cum ar fi parola, orarii... sa adaugam si
+          // aici"): aceleasi campuri pe care soferul le tine local in
+          // aplicatia lui (telefon 2, codice cancello, suna inainte,
+          // ferestre orare), acum si pe fisa centrala a clientului.
+          gate_code: r.gate_code !== undefined ? ((r.gate_code || '').toString().trim().slice(0, 120) || null) : undefined,
+          call_before_min: r.call_before_min !== undefined ? ((r.call_before_min === null || r.call_before_min === '' || !isFinite(Number(r.call_before_min))) ? null : Number(r.call_before_min)) : undefined,
+          time_not_before: r.time_not_before !== undefined ? ((r.time_not_before || '').toString().trim().slice(0, 10) || null) : undefined,
+          time_by: r.time_by !== undefined ? ((r.time_by || '').toString().trim().slice(0, 10) || null) : undefined,
           assigned_driver_email: assignedDriverEmail,
           assignment_source: assignmentSource,
           updated_at: new Date().toISOString(),
@@ -1534,10 +1543,14 @@ Deno.serve(async (req) => {
       const clientId = body.client_id;
       if (!clientId) return json({ error: 'client_id mancante' }, 400);
       const updates: Record<string, any> = { updated_at: new Date().toISOString() };
-      ['name', 'client_code', 'address', 'city', 'comune', 'cap', 'province', 'phone', 'phone2'].forEach((f) => {
+      ['name', 'client_code', 'address', 'city', 'comune', 'cap', 'province', 'phone', 'phone2', 'gate_code', 'time_not_before', 'time_by'].forEach((f) => {
         if (body[f] !== undefined) updates[f] = (body[f] || '').toString().trim() || null;
       });
       if (body.note !== undefined) updates.note = (body.note || '').toString().slice(0, 500) || null;
+      if (body.call_before_min !== undefined) {
+        const n = Number(body.call_before_min);
+        updates.call_before_min = (body.call_before_min === '' || body.call_before_min === null || !isFinite(n)) ? null : n;
+      }
       // Confirmarea sau schimbarea manuala a soferului marcheaza
       // sursa ca 'manual' - de acum inainte, nicio regula de zona nu
       // mai suprascrie acest client automat.
@@ -1618,7 +1631,7 @@ Deno.serve(async (req) => {
       if (!deliveryDate) return json({ error: 'delivery_date mancante' }, 400);
       if (!rows.length) return json({ error: 'nessuna riga da importare' }, 400);
 
-      const { data: clients } = await supabase.from('fleet_clients').select('id, name, client_code, assigned_driver_email, comune, lat, lon').eq('fleet_id', resolved.fleet.id);
+      const { data: clients } = await supabase.from('fleet_clients').select('id, name, client_code, assigned_driver_email, comune, lat, lon, phone').eq('fleet_id', resolved.fleet.id);
       const clientByName: Record<string, any> = {};
       const clientByCode: Record<string, any> = {};
       (clients || []).forEach((cl: any) => {
@@ -1678,6 +1691,7 @@ Deno.serve(async (req) => {
       }).map((r: any) => ({
         name: r.client_name, client_code: r.client_code,
         address: r.address, comune: r.comune, cap: r.cap, province: r.province,
+        phone: r.phone,
       }));
       let newClientsAdded = 0;
       if (newClientRows.length) {
@@ -1688,6 +1702,24 @@ Deno.serve(async (req) => {
           clientByName[cl.name.trim().toLowerCase()] = cl;
           if (cl.client_code) clientByCode[cl.client_code.trim().toLowerCase()] = cl;
         });
+      }
+
+      // Cerut direct ("in borderoul care il trimit ar putea fi careva
+      // ceva din aceste informatii... sa se imposteze"): daca fisierul
+      // are o coloana de telefon, numarul completeaza fisa clientului
+      // DOAR unde lipseste - nu suprascrie niciodata un numar pus de
+      // padron din admin.
+      const phoneFills: Record<string, string> = {};
+      validRows.forEach((r: any) => {
+        const ph = (r.phone || '').toString().trim();
+        if (!ph) return;
+        const codeKey = (r.client_code || '').trim().toLowerCase();
+        const nameKey = (r.client_name || '').trim().toLowerCase();
+        const matched = (codeKey && clientByCode[codeKey]) || clientByName[nameKey];
+        if (matched && !(matched.phone || '').toString().trim() && !phoneFills[matched.id]) phoneFills[matched.id] = ph.slice(0, 40);
+      });
+      for (const cid of Object.keys(phoneFills)) {
+        await supabase.from('fleet_clients').update({ phone: phoneFills[cid], updated_at: new Date().toISOString() }).eq('id', cid).eq('fleet_id', resolved.fleet.id);
       }
 
       // Cerut direct ("pe mapa as vrea ca sa se poata alege zona
@@ -2055,7 +2087,7 @@ Deno.serve(async (req) => {
       // niciodata pana la soferi - adaugat explicit aici, acelasi tipar
       // ca lat/lon de mai jos. phone2 e al doilea numar posibil,
       // acelasi tipar ca telefono/telefono2 din aplicatia soferului.
-      const { data, error } = await supabase.from('fleet_delivery_items').select('*, fleet_clients(address, city, cap, province, assigned_driver_email, lat, lon, phone, phone2)')
+      const { data, error } = await supabase.from('fleet_delivery_items').select('*, fleet_clients(address, city, cap, province, assigned_driver_email, lat, lon, phone, phone2, gate_code, call_before_min, time_not_before, time_by)')
         .eq('fleet_id', link.fleet_id).eq('delivery_date', deliveryDate)
         .order('client_name');
       if (error) return json({ error: error.message }, 500);
@@ -2092,9 +2124,9 @@ Deno.serve(async (req) => {
           // client_id, ca geocodarea reusita a acestui loc ocazional sa
           // NU fie salvata peste coordonatele reale ale clientului.
           if (it.delivery_override) {
-            return { ...it, client_id: null, address: addressParts.length ? addressParts.join(', ') : null, client_lat: null, client_lon: null, client_phone: client ? client.phone : null, client_phone2: client ? client.phone2 : null };
+            return { ...it, client_id: null, address: addressParts.length ? addressParts.join(', ') : null, client_lat: null, client_lon: null, client_phone: client ? client.phone : null, client_phone2: client ? client.phone2 : null, client_gate_code: client ? client.gate_code : null, client_call_before_min: client ? client.call_before_min : null, client_time_not_before: client ? client.time_not_before : null, client_time_by: client ? client.time_by : null };
           }
-          return { ...it, address: addressParts.length ? addressParts.join(', ') : null, client_lat: client ? client.lat : null, client_lon: client ? client.lon : null, client_phone: client ? client.phone : null, client_phone2: client ? client.phone2 : null };
+          return { ...it, address: addressParts.length ? addressParts.join(', ') : null, client_lat: client ? client.lat : null, client_lon: client ? client.lon : null, client_phone: client ? client.phone : null, client_phone2: client ? client.phone2 : null, client_gate_code: client ? client.gate_code : null, client_call_before_min: client ? client.call_before_min : null, client_time_not_before: client ? client.time_not_before : null, client_time_by: client ? client.time_by : null };
         });
       return json({ ok: true, items: itemsOut });
     }
