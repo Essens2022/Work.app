@@ -1445,6 +1445,7 @@ Deno.serve(async (req) => {
         .insert({ fleet_id: resolved.fleet.id, driver_email: driverEmail, name, polygon: cleaned })
         .select().single();
       if (error) return json({ error: error.message }, 500);
+      try { await applyZonesForFleet(resolved.fleet.id); } catch (_e) { /* nu blocheaza actiunea principala */ }
       return json({ ok: true, polygon: data });
     }
 
@@ -1453,6 +1454,7 @@ Deno.serve(async (req) => {
       if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
       const { error } = await supabase.from('fleet_zone_polygons').delete().eq('id', body.polygon_id).eq('fleet_id', resolved.fleet.id);
       if (error) return json({ error: error.message }, 500);
+      try { await applyZonesForFleet(resolved.fleet.id); } catch (_e) { /* nu blocheaza actiunea principala */ }
       return json({ ok: true });
     }
 
@@ -1468,21 +1470,18 @@ Deno.serve(async (req) => {
     // recalculeaza - daca zona a fost stearsa, raman din nou nealocati.
     // La suprapunere: soferul cu cei mai putini clienti; la egalitate,
     // zona mai mica.
-    if (action === 'fleet_apply_zone_polygons') {
-      const resolved = await requireFleet(body.slug, body.password, 'owner');
-      if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
-      const fleetId = resolved.fleet.id;
+    async function applyZonesForFleet(fleetId: string): Promise<any> {
       const { data: polyRows } = await supabase.from('fleet_zone_polygons').select('id, driver_email, polygon').eq('fleet_id', fleetId);
       const zonePolygons = (polyRows || []).filter((p: any) => Array.isArray(p.polygon) && p.polygon.length >= 3);
       const todayRome = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
       const { data: clients, error: cErr } = await supabase.from('fleet_clients')
         .select('id, comune, city, cap, province, lat, lon, assigned_driver_email, assignment_source')
         .eq('fleet_id', fleetId).range(0, 9999);
-      if (cErr) return json({ error: cErr.message }, 500);
+      if (cErr) return { error: cErr.message };
       const { data: items, error: iErr } = await supabase.from('fleet_delivery_items')
         .select('id, delivery_comune, delivery_cap, delivery_province, assigned_driver_email, assignment_override')
         .eq('fleet_id', fleetId).eq('status', 'pending').gte('delivery_date', todayRome).range(0, 9999);
-      if (iErr) return json({ error: iErr.message }, 500);
+      if (iErr) return { error: iErr.message };
 
       const clientPlace = (c: any) => ({ comune: c.comune || c.city, cap: c.cap, province: c.province });
       const itemPlace = (i: any) => ({ comune: i.delivery_comune, cap: i.delivery_cap, province: i.delivery_province });
@@ -1530,7 +1529,7 @@ Deno.serve(async (req) => {
           const { error } = await supabase.from('fleet_clients')
             .update({ assigned_driver_email: drv, assignment_source: 'zone_map', updated_at: now })
             .eq('fleet_id', fleetId).in('id', ids.slice(i, i + 100));
-          if (error) return json({ error: error.message }, 500);
+          if (error) return { error: error.message };
         }
         clientsAssigned += ids.length;
       }
@@ -1558,11 +1557,19 @@ Deno.serve(async (req) => {
           const { error } = await supabase.from('fleet_delivery_items')
             .update({ assigned_driver_email: drv, assignment_override: true, updated_at: now })
             .eq('fleet_id', fleetId).in('id', ids.slice(i, i + 100));
-          if (error) return json({ error: error.message }, 500);
+          if (error) return { error: error.message };
         }
         itemsAssigned += ids.length;
       }
-      return json({ ok: true, clients_assigned: clientsAssigned, clients_unassigned: clientsToUnassign.length, items_assigned: itemsAssigned, remaining: geo.remaining, unresolved, geo_error: !!geo.geo_error });
+      return { ok: true, clients_assigned: clientsAssigned, clients_unassigned: clientsToUnassign.length, items_assigned: itemsAssigned, remaining: geo.remaining, unresolved, geo_error: !!geo.geo_error };
+    }
+
+    if (action === 'fleet_apply_zone_polygons') {
+      const resolved = await requireFleet(body.slug, body.password, 'owner');
+      if (!resolved) return json({ ok: false, reason: 'auth' }, 401);
+      const r = await applyZonesForFleet(resolved.fleet.id);
+      if (r.error) return json({ error: r.error }, 500);
+      return json(r);
     }
 
     // Folosit de pagina flotei (previzualizarea borderoului) ca sa
@@ -1668,6 +1675,7 @@ Deno.serve(async (req) => {
       const manualDriverEmail = (body.assigned_driver_email || '').trim().toLowerCase() || null;
       const { data, error } = await upsertFleetClients(resolved.fleet.id, [body], { assigned_driver_email: manualDriverEmail });
       if (error) return json({ error: error.message }, 500);
+      try { await applyZonesForFleet(resolved.fleet.id); } catch (_e) { /* nu blocheaza actiunea principala */ }
       return json({ ok: true, client: data[0] });
     }
 
@@ -1684,6 +1692,7 @@ Deno.serve(async (req) => {
       const { data, error, added, updated } = await upsertFleetClients(resolved.fleet.id, rows);
       if (!data.length && !error) return json({ error: 'nessuna riga valida (name obbligatorio)' }, 400);
       if (error) return json({ error: error.message }, 500);
+      try { await applyZonesForFleet(resolved.fleet.id); } catch (_e) { /* nu blocheaza actiunea principala */ }
       return json({ ok: true, imported: data.length, added, updated });
     }
 
@@ -1710,6 +1719,7 @@ Deno.serve(async (req) => {
       }
       const { error } = await supabase.from('fleet_clients').update(updates).eq('id', clientId).eq('fleet_id', resolved.fleet.id);
       if (error) return json({ error: error.message }, 500);
+      try { await applyZonesForFleet(resolved.fleet.id); } catch (_e) { /* nu blocheaza actiunea principala */ }
       return json({ ok: true });
     }
 
@@ -2071,6 +2081,7 @@ Deno.serve(async (req) => {
       }
 
       const unmatched = data.filter((d: any) => !d.client_id).length;
+      try { await applyZonesForFleet(resolved.fleet.id); } catch (_e) { /* nu blocheaza actiunea principala */ }
       return json({ ok: true, imported: data.length, unmatched, new_clients: newClientsAdded, removed_old: removedOld });
     }
 
