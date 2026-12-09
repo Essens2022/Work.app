@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v683"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v684"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -2803,6 +2803,23 @@
   // apoi adaugate in run-ul de azi, exact ca un client adaugat manual.
   function dpAddTodayDeliveriesToRun(items) {
     dpArchiveIfNewDay();
+    // Cerut direct ("de ce sau pus 26 consegne dar in administrare arata
+    // altele"): lista de pe server e ADEVARUL. O oprire adaugata mai
+    // devreme dar care nu mai e la acest sofer pe server (zona
+    // schimbata, livrare mutata sau stearsa) iese singura din Percorso.
+    // Raman: opririle deja completate si cele puse de mana (fara
+    // deliveryItemId). Se ruleaza doar dupa un raspuns reusit (ambii
+    // apelanti verifica res.ok inainte).
+    var serverIds = {};
+    items.forEach(function (it) { serverIds[it.id] = true; });
+    var beforeCount = state.deliveryRun.clients.length;
+    state.deliveryRun.clients = state.deliveryRun.clients.filter(function (c) {
+      return !c.deliveryItemId || serverIds[c.deliveryItemId] || c.status === 'completed';
+    });
+    if (state.deliveryRun.clients.length !== beforeCount) {
+      saveDeliveryRun(state.deliveryRun);
+      if (currentScreen === 'navigatore') renderDeliveryPlanner();
+    }
     var existingIds = {};
     state.deliveryRun.clients.forEach(function (c) { if (c.deliveryItemId) existingIds[c.deliveryItemId] = true; });
     var toAdd = items.filter(function (it) { return it.address && !existingIds[it.id] && it.status !== 'delivered'; });
@@ -2842,7 +2859,7 @@
     });
 
     var geocodePromises = stillUnknown.map(function (it) {
-      return geocodeAddress(it.address).then(function (result) {
+      return geocodeAddressSmart(it.address).then(function (result) {
         return { item: it, result: result };
       }).catch(function () { return { item: it, result: null }; });
     });
@@ -8653,6 +8670,36 @@
         .catch(function () { return tryNext(i + 1); }); // this attempt failed outright (offline, timeout, etc.) — still worth trying the next, less strict one
     }
     return tryNext(0);
+  }
+
+  // Cerut direct ("de ce nu gaseste adresele corect?"): adrese de livrare
+  // cu text in plus ("... 1 CANTIERE, ANGOLO LARGO ...") nu sunt gasite
+  // de harta. Incearca intai adresa intreaga, apoi o varianta curata
+  // (strada + numar + CAP + comuna + provincia), fara cantiere / angolo /
+  // scala / interno / presso. Doar daca ambele esueaza, ramane pozitia
+  // comunei (marcata "approssimativa").
+  function geocodeAddressVariants(text) {
+    var parts = String(text || '').split(',').map(function (p) { return p.trim(); }).filter(Boolean);
+    if (parts.length < 3) return [];
+    var noise = /\s+(CANTIERE|ANGOLO|ANG\.|INT\.?|INTERNO|SCALA|SC\.|PRESSO|C\/O|PIANO|PT|P\.T\.)\b.*$/i;
+    var street = parts[0].replace(noise, '').trim();
+    var tail = parts.slice(-3).join(', ');
+    var out = [];
+    if (street && (street + ', ' + tail) !== text) out.push(street + ', ' + tail);
+    var noNum = street.replace(/\s+\d+[A-Za-z\/]*\s*$/, '').trim();
+    if (noNum && noNum !== street) out.push(noNum + ', ' + tail);
+    return out;
+  }
+  function geocodeAddressSmart(text) {
+    return geocodeAddress(text).then(function (r) {
+      if (r) return r;
+      var vars = geocodeAddressVariants(text);
+      var chain = Promise.resolve(null);
+      vars.forEach(function (v) {
+        chain = chain.then(function (found) { return found || geocodeAddress(v).catch(function () { return null; }); });
+      });
+      return chain;
+    });
   }
 
   function geocodeAddress(text) {
