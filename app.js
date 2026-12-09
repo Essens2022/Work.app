@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v682"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v683"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -2460,6 +2460,10 @@
     // tipar vizual ca linia de telefon (.dp-client-phone-line) - mare,
     // apasat, usor de citit dintr-o privire, nu doar pitic in text.
     var codiceHtml = (c.codiceCancello || '').trim() ? '<div class="dp-client-phone-line" style="margin-top:3px;">🔑 ' + escapeHtml(c.codiceCancello.trim()) + '</div>' : '';
+    // Notele din fisa clientului (adaugate de administrator / din fisierul
+    // clientilor: unde se lasa pachetul, cod, restrictii) - citite de sofer
+    // chiar pe cardul opririi, nu ascunse.
+    if ((c.noteAdmin || '').trim()) codiceHtml += '<div style="margin-top:4px;font-size:13px;font-weight:700;line-height:1.35;color:#8A5A00;background:#FFF3D6;border-radius:8px;padding:6px 8px;">📝 ' + escapeHtml(c.noteAdmin.trim()) + '</div>';
     if (readOnly) {
       // Storico's own read-only rows — no drag, no swipe, no click.
       // Cerut direct ("astazi nu am putut demonstra prin poze...
@@ -2823,7 +2827,7 @@
         // codice cancello, suna inainte) ajung acum automat si la
         // oprirea soferului - exact campurile pe care el le putea
         // completa doar de mana pana acum.
-        scadenza: it.client_time_by || '', nonPrimaDi: it.client_time_not_before || '',
+        scadenza: it.client_time_by || '', nonPrimaDi: it.client_time_not_before || '', noteAdmin: it.client_note || '',
         // Cerut direct ("cand apas butonul, pozitia nu s-a salvat
         // pentru totdeauna, doar pe acea zi"): coords_precise vine
         // acum de pe server (vezi fleet-data/driver_list_today_
@@ -2859,7 +2863,7 @@
         dpInsertNewStop({
           id: uid(), deliveryItemId: r.item.id, fleetClientId: r.item.client_id || null, nome: r.item.client_name, indirizzo: r.item.address,
           lat: geo.lat, lon: geo.lon, status: 'pending', approx: approx,
-          scadenza: r.item.client_time_by || '', nonPrimaDi: r.item.client_time_not_before || '',
+          scadenza: r.item.client_time_by || '', nonPrimaDi: r.item.client_time_not_before || '', noteAdmin: r.item.client_note || '',
           telefono: r.item.client_phone || '', telefono2: r.item.client_phone2 || '',
           codiceCancello: r.item.client_gate_code || '', chiamaPrimaMin: (r.item.client_call_before_min != null ? r.item.client_call_before_min : null)
         });
