@@ -4751,14 +4751,49 @@
     // mai sus) - acelasi export codat (CDCLI/RASCL) va fi probabil
     // folosit si pentru borderolul zilnic, nu doar la importul initial
     // de clienti.
+    // Cerut direct, verificat pe fisierul DDT real trimis de ION (export
+    // din gestionale, 177 livrari): cititorul recunoaste acum TOATE
+    // coloanele care conteaza, nu doar nume/cod/marfa:
+    //  - NUMERO_DOC -> numarul de bolla; mai multe bolle ale aceluiasi
+    //    client in aceeasi zi devin O SINGURA oprire, cu toate bollele
+    //    listate si colli adunati (inainte se pastra doar una, restul
+    //    se pierdeau la deduplicare)
+    //  - INDIRIZZO/LOCALITA/CAP/PROV -> sediul clientului (fisa lui)
+    //  - blocul SPEDIZIONE (INDSP0/1/2, LOCSP, CAPSP, PROVSP) -> locul
+    //    REAL de livrare cand difera de sediu ("livrarea sa se faca nu
+    //    acolo unde este sediul insa unde este locul sa se livreze") -
+    //    repartizarea pe zona se face pe acest loc
+    //  - N_COLLI -> colli
+    // Coloanele transportatorului (COD_VETTORE/DESCRIZIONE_VETTORE) si
+    // ale portului (COD_CONS/DESCR_CONS) sunt ignorate explicit -
+    // inainte, "descrizione" potrivea din greseala numele
+    // transportatorului ("MK TRASPORTI SRL") drept marfa, pe fiecare rand.
+    var BORDEROLO_EXACT_HEADERS = {
+      numero_doc: 'bolla', ragione_sociale: 'client_name', codice: 'client_code',
+      indirizzo_cliente: 'address', localita_cliente: 'comune', prov: 'province', cap: 'cap',
+      n_colli: 'colli',
+      indsp0: 'ship_addr0', indsp1: 'ship_addr1', indsp2: 'ship_addr2',
+      locsp: 'ship_comune', provsp: 'ship_province', capsp: 'ship_cap',
+    };
+    var BORDEROLO_IGNORED_HINTS = ['vettore', 'cod_cons', 'descr_cons', 'tipo_doc', 'data_doc', 'ritiro', 'tipo_colli', 'valore', 'spedizione', 'reparto'];
     var BORDEROLO_FIELD_HINTS = {
-      client_name: ['nome', 'cliente', 'ragione sociale', 'ragione', 'destinatario', 'rascl'],
+      client_name: ['ragione sociale', 'ragione', 'destinatario', 'cliente', 'nome', 'rascl'],
       client_code: ['codice', 'cod. cliente', 'codcliente', 'cdcli'],
-      merchandise_note: ['merce', 'colli', 'marca', 'note', 'descrizione'],
+      bolla: ['numero doc', 'n. doc', 'n_doc', 'bolla', 'ddt'],
+      address: ['indirizzo'],
+      comune: ['localita', 'località', 'comune', 'citta', 'città'],
+      province: ['provincia'],
+      colli: ['colli'],
+      merchandise_note: ['merce', 'marca', 'note', 'descrizione'],
     };
     function guessBorderoloField(header) {
       var h = (header || '').toString().trim().toLowerCase();
       if (!h) return null;
+      if (BORDEROLO_EXACT_HEADERS[h]) return BORDEROLO_EXACT_HEADERS[h];
+      for (var i = 0; i < BORDEROLO_IGNORED_HINTS.length; i++) {
+        if (h.indexOf(BORDEROLO_IGNORED_HINTS[i]) >= 0) return null;
+      }
+      if (h === 'mag') return null;
       var best = null;
       Object.keys(BORDEROLO_FIELD_HINTS).forEach(function (field) {
         BORDEROLO_FIELD_HINTS[field].forEach(function (hint) {
@@ -4766,6 +4801,64 @@
         });
       });
       return best;
+    }
+    // Un client cu mai multe bolle in acelasi borderou = o singura
+    // oprire pentru sofer. Randurile brute din fisier se grupeaza aici
+    // (dupa cod, altfel dupa nume), inainte de preview si de import.
+    function groupBorderoloRows(rawRows) {
+      var groups = {};
+      var order = [];
+      rawRows.forEach(function (r) {
+        if (!(r.client_name || '').trim()) return;
+        var key = ((r.client_code || '').trim() || r.client_name.trim()).toLowerCase();
+        if (!groups[key]) {
+          var shipParts = [r.ship_addr0, r.ship_addr1, r.ship_addr2].map(function (p) { return (p || '').trim(); }).filter(Boolean);
+          groups[key] = {
+            client_name: r.client_name.trim(),
+            client_code: (r.client_code || '').trim(),
+            address: (r.address || '').trim(),
+            comune: (r.comune || '').trim(),
+            cap: (r.cap || '').trim(),
+            province: (r.province || '').trim(),
+            ship_address: shipParts.join(', '),
+            ship_comune: (r.ship_comune || '').trim(),
+            ship_cap: (r.ship_cap || '').trim(),
+            ship_province: (r.ship_province || '').trim(),
+            merchandise_note: (r.merchandise_note || '').trim(),
+            bolle: [],
+            colli_count: 0,
+          };
+          order.push(key);
+        }
+        var g = groups[key];
+        var colli = parseInt((r.colli || '').toString().replace(/[^0-9]/g, ''), 10) || 0;
+        var numero = (r.bolla || '').toString().trim();
+        if (numero || colli) g.bolle.push(numero ? { numero: numero, colli: colli || undefined } : { colli: colli });
+        g.colli_count += colli;
+        // Daca abia acest rand aduce locul de livrare (primul era gol),
+        // il pastram - acelasi client, aceeasi oprire.
+        if (!g.ship_comune && (r.ship_comune || '').trim()) {
+          var sp = [r.ship_addr0, r.ship_addr1, r.ship_addr2].map(function (p) { return (p || '').trim(); }).filter(Boolean);
+          g.ship_address = sp.join(', ');
+          g.ship_comune = (r.ship_comune || '').trim();
+          g.ship_cap = (r.ship_cap || '').trim();
+          g.ship_province = (r.ship_province || '').trim();
+        }
+      });
+      return order.map(function (key) {
+        var g = groups[key];
+        if (!g.bolle.length) g.bolle = null;
+        if (!g.colli_count) g.colli_count = null;
+        // Marfa: ce era in fisier, altfel un rezumat clar ("3 bolle · 5
+        // colli") - soferul intelege dintr-o privire cat incarca.
+        if (!g.merchandise_note) {
+          var parts = [];
+          if (g.bolle && g.bolle.length > 1) parts.push(g.bolle.length + ' bolle');
+          if (g.colli_count) parts.push(g.colli_count + (g.colli_count === 1 ? ' collo' : ' colli'));
+          g.merchandise_note = parts.join(' · ');
+        }
+        return g;
+      });
     }
 
     var todayIso = new Date().toISOString().slice(0, 10);
@@ -4840,9 +4933,20 @@
           return '<select class="borderolo-assign-select" data-id="' + esc(it.id) + '" style="font-size:12px;padding:5px 8px;border-radius:8px;border:1px solid var(--line);max-width:140px;">' + options + '</select>';
         };
         var rowHtml = function (it) {
+          // Comuna de LIVRARE pe fiecare rand (cu sageata cand e alt loc
+          // decat sediul clientului) + bolle/colli - padronul vede dintr-o
+          // privire unde merge fiecare oprire si cat de incarcata e.
+          var metaParts = [];
+          if (it.delivery_comune) metaParts.push(esc(it.delivery_comune) + (it.delivery_override ? ' <span style="color:var(--accent);font-weight:700;" title="Consegna in un luogo diverso dalla sede">→</span>' : ''));
+          if (it.bolle && it.bolle.length > 1) metaParts.push(it.bolle.length + ' bolle');
+          if (it.colli_count) metaParts.push(it.colli_count + (it.colli_count === 1 ? ' collo' : ' colli'));
           return '<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);">' +
             '<div style="flex:1;min-width:0;"><b>' + esc(it.client_name) + '</b>' + (it.client_code ? ' <span style="color:var(--ink-soft);font-size:12px;">(' + esc(it.client_code) + ')</span>' : '') +
-            (it.merchandise_note ? '<div style="font-size:12px;color:var(--ink-soft);">' + esc(it.merchandise_note) + '</div>' : '') + '</div>' +
+            (metaParts.length ? '<div style="font-size:12px;color:var(--ink-soft);">' + metaParts.join(' · ') + '</div>' : '') +
+            // Nota de marfa doar cand aduce ceva IN PLUS fata de randul
+            // de mai sus (rezumatul automat "N bolle · N colli" ar fi
+            // aparut de doua ori, unul sub altul).
+            (it.merchandise_note && !/^\d+ bolle( · \d+ coll[io])?$|^\d+ coll[io]$/.test(it.merchandise_note) ? '<div style="font-size:12px;color:var(--ink-soft);">' + esc(it.merchandise_note) + '</div>' : '') + '</div>' +
             statusChip(it) +
             driverSelectHtml(it) +
             '<button class="borderolo-delete-btn" data-id="' + esc(it.id) + '" style="background:none;border:none;color:var(--ink-soft);cursor:pointer;" title="Rimuovi">✕</button>' +
@@ -4926,7 +5030,7 @@
           var headers = Object.keys(rows[0]);
           var fieldByHeader = {};
           headers.forEach(function (h) { fieldByHeader[h] = guessBorderoloField(h); });
-          borderoloParsedRows = rows.map(function (r) {
+          var mappedRows = rows.map(function (r) {
             var out = {};
             headers.forEach(function (h) {
               var field = fieldByHeader[h];
@@ -4934,6 +5038,7 @@
             });
             return out;
           }).filter(function (r) { return r.client_name; });
+          borderoloParsedRows = groupBorderoloRows(mappedRows);
           openBorderoloPreview(rows.length, borderoloParsedRows);
         } catch (err) {
           alert('Impossibile leggere questo file. Verifica che sia un Excel, CSV o ODS valido.');
@@ -4964,7 +5069,7 @@
           pendingBorderoloUpload = file;
           document.getElementById('borderoloFileInput').value = '';
           if (!res.ok) { alert(res.error || 'Impossibile leggere questo documento.'); return; }
-          borderoloParsedRows = (res.items || []).filter(function (r) { return r.client_name; });
+          borderoloParsedRows = groupBorderoloRows((res.items || []).filter(function (r) { return r.client_name; }));
           if (!borderoloParsedRows.length) { alert('Non sono stati riconosciuti dati validi in questa immagine.'); return; }
           openBorderoloPreview(res.items.length, borderoloParsedRows);
         }).catch(function () {
@@ -4977,21 +5082,70 @@
     }
 
     var pendingBorderoloUpload = null;
+    // Cerut direct ("sa se repartizeze fiecare livrare pe zona pentru
+    // fiecare sofer"): inainte de Importa, tabelul arata deja CINE va
+    // primi fiecare oprire - clientii cunoscuti cu soferul lor memorat,
+    // cei noi cu sugestia dupa comuna de LIVRARE (regula de zona), iar
+    // cei fara nicio potrivire marcati clar "Da assegnare". Aceeasi
+    // logica pe care o aplica si serverul la import - padronul vede
+    // exact rezultatul, nu o promisiune.
     function openBorderoloPreview(totalRows, parsedRows) {
       pendingBorderoloUpload = document.getElementById('borderoloFileInput').files[0] || pendingBorderoloUpload;
-      var skipped = totalRows - parsedRows.length;
+      var totalBolle = 0;
+      parsedRows.forEach(function (r) { totalBolle += (r.bolle && r.bolle.length) || 1; });
+      var skipped = totalRows - totalBolle;
       document.getElementById('borderoloPreviewSummary').textContent =
-        parsedRows.length + ' righ' + (parsedRows.length === 1 ? 'a pronta' : 'e pronte') + ' per l\'importazione' +
-        (skipped ? ' — ' + skipped + ' saltate (nome cliente mancante)' : '') + '.';
-      var body = document.getElementById('borderoloPreviewBody');
-      var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">' +
-        '<tr style="text-align:left;color:var(--ink-soft);font-size:11px;text-transform:uppercase;"><th style="padding:6px 8px;">Cliente</th><th style="padding:6px 8px;">Codice</th><th style="padding:6px 8px;">Merce/Note</th></tr>';
-      parsedRows.slice(0, 50).forEach(function (r) {
-        html += '<tr style="border-top:1px solid var(--line);"><td style="padding:6px 8px;font-weight:700;">' + esc(r.client_name) + '</td><td style="padding:6px 8px;">' + esc(r.client_code || '') + '</td><td style="padding:6px 8px;">' + esc(r.merchandise_note || '') + '</td></tr>';
+        parsedRows.length + (parsedRows.length === 1 ? ' fermata pronta' : ' fermate pronte') +
+        (totalBolle > parsedRows.length ? ' (' + totalBolle + ' bolle)' : '') + ' per l\'importazione' +
+        (skipped > 0 ? ' — ' + skipped + ' righe saltate (nome cliente mancante)' : '') + '.';
+
+      var clientsPromise = lastClients ? Promise.resolve({ ok: true, clients: lastClients }) : call({ action: 'fleet_list_clients', slug: slug, password: password });
+      var rulesPromise = lastZoneRules ? Promise.resolve({ ok: true, rules: lastZoneRules }) : call({ action: 'fleet_list_zone_rules', slug: slug, password: password });
+      Promise.all([clientsPromise, rulesPromise]).then(function (results) {
+        var clients = (results[0] && results[0].clients) || [];
+        var rules = (results[1] && results[1].rules) || [];
+        var byCode = {}, byName = {}, driverByComune = {};
+        clients.forEach(function (c) {
+          byName[(c.name || '').trim().toLowerCase()] = c;
+          if (c.client_code) byCode[c.client_code.trim().toLowerCase()] = c;
+        });
+        rules.forEach(function (zr) { driverByComune[(zr.comune || '').trim().toLowerCase()] = zr.driver_email; });
+
+        var body = document.getElementById('borderoloPreviewBody');
+        var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">' +
+          '<tr style="text-align:left;color:var(--ink-soft);font-size:11px;text-transform:uppercase;"><th style="padding:6px 8px;">Cliente</th><th style="padding:6px 8px;">Comune</th><th style="padding:6px 8px;text-align:center;">Bolle</th><th style="padding:6px 8px;text-align:center;">Colli</th><th style="padding:6px 8px;">Autista</th></tr>';
+        parsedRows.slice(0, 60).forEach(function (r) {
+          var matched = (r.client_code && byCode[r.client_code.toLowerCase()]) || byName[(r.client_name || '').toLowerCase()];
+          var baseComune = r.comune || (matched && matched.comune) || '';
+          var hasOverride = !!r.ship_comune && (!baseComune || r.ship_comune.toLowerCase() !== baseComune.toLowerCase());
+          var effComune = r.ship_comune || r.comune || (matched && matched.comune) || '';
+          var driverEmail = matched ? matched.assigned_driver_email : null;
+          var viaZona = false;
+          if ((hasOverride || !driverEmail) && effComune && driverByComune[effComune.toLowerCase()]) {
+            if (hasOverride || !driverEmail) {
+              if (driverByComune[effComune.toLowerCase()] !== driverEmail) viaZona = true;
+              driverEmail = driverByComune[effComune.toLowerCase()] || driverEmail;
+            }
+          }
+          var comuneLabel = hasOverride
+            ? '<span title="Consegna in un luogo diverso dalla sede">' + esc(effComune) + ' <span style="color:var(--accent);font-weight:700;">→</span></span>'
+            : esc(effComune || '—');
+          var autista = driverEmail
+            ? esc(nameByEmailGlobal(driverEmail)) + (viaZona ? ' <span style="font-size:10.5px;color:var(--ink-soft);">(zona)</span>' : '')
+            : '<span style="color:var(--warn);font-weight:700;">Da assegnare</span>';
+          html += '<tr style="border-top:1px solid var(--line);">' +
+            '<td style="padding:6px 8px;font-weight:700;">' + esc(r.client_name) + (matched ? '' : ' <span style="font-size:10.5px;color:var(--ink-soft);">(nuovo)</span>') + '</td>' +
+            '<td style="padding:6px 8px;">' + comuneLabel + '</td>' +
+            '<td style="padding:6px 8px;text-align:center;">' + ((r.bolle && r.bolle.length) || 1) + '</td>' +
+            '<td style="padding:6px 8px;text-align:center;">' + (r.colli_count || '—') + '</td>' +
+            '<td style="padding:6px 8px;">' + autista + '</td>' +
+            '</tr>';
+        });
+        html += '</table>';
+        if (parsedRows.length > 60) html += '<p style="font-size:12px;color:var(--ink-soft);margin-top:8px;">… e altre ' + (parsedRows.length - 60) + ' fermate.</p>';
+        body.innerHTML = html;
       });
-      html += '</table>';
-      if (parsedRows.length > 50) html += '<p style="font-size:12px;color:var(--ink-soft);margin-top:8px;">… e altre ' + (parsedRows.length - 50) + '.</p>';
-      body.innerHTML = html;
+      document.getElementById('borderoloPreviewBody').innerHTML = '<div class="empty-note">Preparazione anteprima…</div>';
       document.getElementById('borderoloPreviewError').textContent = '';
       document.getElementById('borderoloPreviewModalBackdrop').classList.add('open');
     }
@@ -5015,6 +5169,13 @@
           btn.disabled = false; btn.textContent = 'Importa';
           document.getElementById('borderoloPreviewModalBackdrop').classList.remove('open');
           renderBorderoloList(deliveryDate);
+          // Cerut direct ("cand incarca un nou document cel vechi se
+          // sterge si se aplica noul document"): padronul vede negru pe
+          // alb ce s-a intamplat cu documentul precedent al zilei.
+          var noteParts = [];
+          if (res.new_clients) noteParts.push(res.new_clients + (res.new_clients === 1 ? ' cliente nuovo creato' : ' clienti nuovi creati') + ' (da confermare in Clienti)');
+          if (res.removed_old) noteParts.push(res.removed_old + (res.removed_old === 1 ? ' fermata del documento precedente sostituita' : ' fermate del documento precedente sostituite'));
+          if (noteParts.length) alert('Importazione completata: ' + res.imported + ' fermate.\n' + noteParts.join('\n'));
         };
         if (!pendingBorderoloUpload) { finish(); return; }
         var file = pendingBorderoloUpload;

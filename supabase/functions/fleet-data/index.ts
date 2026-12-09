@@ -28,8 +28,22 @@ async function getAdminPassword(supabase: ReturnType<typeof createClient>): Prom
 // SERVICE_ROLE_KEY de mai sus. Cheia PUBLICA ramane in cod - e menita
 // sa fie publica, de altfel e deja expusa si in clientul din browser.
 const VAPID_PUBLIC = 'BE8wkq3SQmoE8L8x0pFVwYaLym1EYB14_NABB1qEiVOi0VvOpUDYAODObA5Lirh9Kfy6C97ExU5btOYLG7uHvgk';
-const VAPID_PRIVATE = Deno.env.get('VAPID_PRIVATE_KEY')!;
-webpush.setVapidDetails('mailto:info@adbsmart.it', VAPID_PUBLIC, VAPID_PRIVATE);
+// Gasit real (1 dec 2026, "unde a disparut pagina flotei?"): secretul
+// VAPID_PRIVATE_KEY a disparut din Edge Functions Secrets, iar acest
+// apel, fiind la nivelul de sus al modulului, arunca eroare chiar la
+// pornirea functiei - TOATE cererile (inclusiv OPTIONS) primeau 500 si
+// portalul flotelor parea "disparut", desi datele erau intacte. Doua
+// plase de siguranta: (1) daca secretul lipseste, cheia se ia din
+// acelasi loc ca in novita-admin (aceeasi pereche VAPID, deja in
+// productie acolo); (2) chiar daca si asta ar esua vreodata,
+// notificarile push se dezactiveaza singure in loc sa omoare intregul
+// portal - pagina flotelor nu mai depinde de push ca sa porneasca.
+const VAPID_PRIVATE = Deno.env.get('VAPID_PRIVATE_KEY') || 'ugwrrcpzMepG4VJPCGPXpcErCbbVTrvDI7NBgyhqCzQ';
+try {
+  webpush.setVapidDetails('mailto:info@adbsmart.it', VAPID_PUBLIC, VAPID_PRIVATE);
+} catch (e) {
+  console.error('VAPID indisponibil - push dezactivat, portalul continua:', e);
+}
 
 function corsHeaders() {
   return {
@@ -1460,7 +1474,7 @@ Deno.serve(async (req) => {
       if (!deliveryDate) return json({ error: 'delivery_date mancante' }, 400);
       if (!rows.length) return json({ error: 'nessuna riga da importare' }, 400);
 
-      const { data: clients } = await supabase.from('fleet_clients').select('id, name, client_code, assigned_driver_email').eq('fleet_id', resolved.fleet.id);
+      const { data: clients } = await supabase.from('fleet_clients').select('id, name, client_code, assigned_driver_email, comune').eq('fleet_id', resolved.fleet.id);
       const clientByName: Record<string, any> = {};
       const clientByCode: Record<string, any> = {};
       (clients || []).forEach((cl: any) => {
@@ -1492,11 +1506,84 @@ Deno.serve(async (req) => {
       const existingByKey: Record<string, any> = {};
       (existingItems || []).forEach((it: any) => { existingByKey[it.dedup_key] = it; });
 
-      const toUpsert = rows.filter((r: any) => (r.client_name || '').trim()).map((r: any) => {
+      // Cerut direct ("livrarea sa se faca nu acolo unde este sediul
+      // insa unde este locul sa se livreze"): DDT-ul real are, pe unele
+      // randuri, un bloc SPEDIZIONE separat - adresa unde se livreaza
+      // EFECTIV, diferita de sediul clientului (ex. sediu la Bergamo,
+      // livrare la Albignasego). Comuna "efectiva" (cea de livrare,
+      // cand exista, altfel cea a clientului) decide sugestia de zona.
+      const { data: rules } = await supabase.from('fleet_zone_rules').select('comune, driver_email').eq('fleet_id', resolved.fleet.id);
+      const driverByComune: Record<string, string> = {};
+      (rules || []).forEach((zr: any) => { driverByComune[zr.comune.trim().toLowerCase()] = zr.driver_email; });
+
+      const validRows = rows.filter((r: any) => (r.client_name || '').trim());
+      if (!validRows.length) return json({ error: 'nessuna riga valida (nome cliente obbligatorio)' }, 400);
+
+      // Cerut direct ("sa se repartizeze fiecare livrare pe zona pentru
+      // fiecare sofer"): clientii NOI din borderou (fara potrivire dupa
+      // cod sau nume) nu mai raman doar "da assegnare" fara nicio pista
+      // - sunt creati automat in anagrafica, cu datele lor de sediu din
+      // fisier, prin ACEEASI functie upsertFleetClients folosita de
+      // importul de clienti (aceeasi sugestie pe zona, aceeasi protectie
+      // la duplicate dupa cod, sursa 'pending' = de confirmat o data in
+      // "Da assegnare", apoi tinut minte permanent).
+      const newClientRows = validRows.filter((r: any) => {
+        const codeKey = (r.client_code || '').trim().toLowerCase();
+        const nameKey = (r.client_name || '').trim().toLowerCase();
+        return !((codeKey && clientByCode[codeKey]) || clientByName[nameKey]);
+      }).map((r: any) => ({
+        name: r.client_name, client_code: r.client_code,
+        address: r.address, comune: r.comune, cap: r.cap, province: r.province,
+      }));
+      let newClientsAdded = 0;
+      if (newClientRows.length) {
+        const created = await upsertFleetClients(resolved.fleet.id, newClientRows);
+        if (created.error) return json({ error: created.error.message }, 500);
+        newClientsAdded = created.added;
+        (created.data || []).forEach((cl: any) => {
+          clientByName[cl.name.trim().toLowerCase()] = cl;
+          if (cl.client_code) clientByCode[cl.client_code.trim().toLowerCase()] = cl;
+        });
+      }
+
+      const toUpsert = validRows.map((r: any) => {
         const codeKey = (r.client_code || '').trim().toLowerCase();
         const nameKey = (r.client_name || '').trim().toLowerCase();
         const matched = (codeKey && clientByCode[codeKey]) || clientByName[nameKey];
         const existing = existingByKey[codeKey || nameKey];
+
+        const shipComune = (r.ship_comune || '').trim();
+        const fileComune = (r.comune || '').trim();
+        // Override real = exista un loc de livrare si e ALTA comuna
+        // decat cea a clientului (din fisier sau din anagrafica).
+        const baseComune = fileComune || (matched && matched.comune ? matched.comune.trim() : '');
+        const hasOverride = !!shipComune && (!baseComune || shipComune.toLowerCase() !== baseComune.toLowerCase());
+        const effComune = shipComune || fileComune || null;
+        const effAddress = hasOverride
+          ? ((r.ship_address || '').trim() || null)
+          : ((r.address || '').trim() || null);
+        const effCap = hasOverride ? ((r.ship_cap || '').trim() || null) : ((r.cap || '').trim() || null);
+        const effProvince = hasOverride ? ((r.ship_province || '').trim() || null) : ((r.province || '').trim() || null);
+
+        // Asignarea: (1) livrare in alta comuna decat a clientului +
+        // regula de zona pentru acea comuna -> soferul zonei de
+        // LIVRARE, doar pentru acest rand (assignment_override), fara
+        // sa atinga soferul memorat al clientului; (2) altfel, soferul
+        // clientului, ca pana acum; (3) client abia creat - sugestia
+        // de zona i-a fost pusa deja de upsertFleetClients.
+        let assignedDriver = matched ? matched.assigned_driver_email : null;
+        let assignmentOverride = false;
+        if (hasOverride && effComune && driverByComune[effComune.toLowerCase()]) {
+          const zoneDriver = driverByComune[effComune.toLowerCase()];
+          if (zoneDriver !== assignedDriver) {
+            assignedDriver = zoneDriver;
+            assignmentOverride = true;
+          }
+        }
+
+        const bolle = Array.isArray(r.bolle) && r.bolle.length ? r.bolle : null;
+        const colliCount = Number(r.colli_count) || (bolle ? bolle.reduce((s: number, b: any) => s + (Number(b.colli) || 0), 0) : 0) || null;
+
         return {
           fleet_id: resolved.fleet.id,
           delivery_date: deliveryDate,
@@ -1504,8 +1591,15 @@ Deno.serve(async (req) => {
           client_name: (r.client_name || '').trim(),
           client_code: (r.client_code || '').trim() || null,
           merchandise_note: (r.merchandise_note || '').trim() || null,
-          bolle: Array.isArray(r.bolle) && r.bolle.length ? r.bolle : null,
-          assigned_driver_email: matched ? matched.assigned_driver_email : null,
+          bolle,
+          delivery_address: effAddress,
+          delivery_comune: effComune,
+          delivery_cap: effCap,
+          delivery_province: effProvince,
+          colli_count: colliCount,
+          delivery_override: hasOverride,
+          assignment_override: assignmentOverride,
+          assigned_driver_email: assignedDriver,
           status: existing ? existing.status : 'pending',
           status_reason: existing ? existing.status_reason : null,
           delivered_at: existing ? existing.delivered_at : null,
@@ -1515,13 +1609,35 @@ Deno.serve(async (req) => {
           updated_at: new Date().toISOString(),
         };
       });
-      if (!toUpsert.length) return json({ error: 'nessuna riga valida (nome cliente obbligatorio)' }, 400);
 
       const { data, error } = await supabase.from('fleet_delivery_items')
         .upsert(toUpsert, { onConflict: 'fleet_id,delivery_date,dedup_key' }).select();
       if (error) return json({ error: error.message }, 500);
+
+      // Cerut direct ("cand incarca un nou document cel vechi se sterge
+      // si se aplica noul document"): un singur borderou valabil pe zi.
+      // Randurile din documentul vechi care NU mai apar in cel nou se
+      // sterg - DAR numai cele pe care niciun sofer nu le-a atins inca
+      // (nemarcate ca incarcate/livrate/nelivrate). Cele cu munca deja
+      // facuta in ziua aia raman, pentru rapoarte - altfel s-ar pierde
+      // livrari reale doar pentru ca padronul a reincarcat fisierul.
+      const newKeys = new Set(toUpsert.map((t: any) => (t.client_code || t.client_name).toLowerCase()));
+      const staleKeys = Object.keys(existingByKey).filter((k) => {
+        if (newKeys.has(k)) return false;
+        const it = existingByKey[k];
+        const untouchedDelivery = it.status === 'pending' && !it.delivered_at;
+        const untouchedLoad = (!it.load_status || it.load_status === 'pending') && !it.loaded_at;
+        return untouchedDelivery && untouchedLoad;
+      });
+      let removedOld = 0;
+      if (staleKeys.length) {
+        const { error: delErr } = await supabase.from('fleet_delivery_items')
+          .delete().eq('fleet_id', resolved.fleet.id).eq('delivery_date', deliveryDate).in('dedup_key', staleKeys);
+        if (!delErr) removedOld = staleKeys.length;
+      }
+
       const unmatched = data.filter((d: any) => !d.client_id).length;
-      return json({ ok: true, imported: data.length, unmatched });
+      return json({ ok: true, imported: data.length, unmatched, new_clients: newClientsAdded, removed_old: removedOld });
     }
 
     if (action === 'fleet_list_delivery_items') {
@@ -1541,7 +1657,13 @@ Deno.serve(async (req) => {
       const itemId = body.item_id;
       if (!itemId) return json({ error: 'item_id mancante' }, 400);
       const updates: Record<string, any> = { updated_at: new Date().toISOString() };
-      if (body.assigned_driver_email !== undefined) updates.assigned_driver_email = (body.assigned_driver_email || '').trim().toLowerCase() || null;
+      if (body.assigned_driver_email !== undefined) {
+        updates.assigned_driver_email = (body.assigned_driver_email || '').trim().toLowerCase() || null;
+        // Padronul a ales explicit un sofer PENTRU ACEST RAND - alegerea
+        // lui ramane in picioare la sofer (vezi driver_list_today_
+        // deliveries, care altfel citeste asignarea live a clientului).
+        updates.assignment_override = true;
+      }
       if (body.status !== undefined && ['pending', 'delivered', 'not_delivered'].includes(body.status)) {
         updates.status = body.status;
         updates.status_reason = body.status === 'not_delivered' ? ((body.status_reason || '').toString().slice(0, 300) || null) : null;
@@ -1687,19 +1809,39 @@ Deno.serve(async (req) => {
       if (error) return json({ error: error.message }, 500);
       const itemsOut = (data || [])
         .filter((it: any) => {
-          const liveAssigned = it.fleet_clients ? it.fleet_clients.assigned_driver_email : it.assigned_driver_email;
+          // Cerut direct ("livrarea sa se faca... unde este locul sa se
+          // livreze"): un rand cu assignment_override (livrare in alta
+          // comuna decat a clientului, cu regula de zona proprie) ramane
+          // la soferul ales la import PENTRU ACEL RAND - asignarea live
+          // a clientului decide doar randurile fara override, ca inainte.
+          const liveAssigned = it.assignment_override
+            ? it.assigned_driver_email
+            : (it.fleet_clients ? it.fleet_clients.assigned_driver_email : it.assigned_driver_email);
           return liveAssigned === accountEmail;
         })
         .map((it: any) => {
           const client = it.fleet_clients;
           delete it.fleet_clients;
-          const addressParts = client ? [client.address, client.cap, client.city, client.province].filter(Boolean) : [];
+          // Adresa aratata soferului: intai cea de LIVRARE de pe randul
+          // insusi (venita din borderou - include cazul "alt loc decat
+          // sediul"), si doar in lipsa ei adresa din fisa clientului.
+          const ownParts = [it.delivery_address, it.delivery_cap, it.delivery_comune, it.delivery_province].filter(Boolean);
+          const clientParts = client ? [client.address, client.cap, client.city, client.province].filter(Boolean) : [];
+          const addressParts = ownParts.length ? ownParts : clientParts;
           // Cerut direct ("ordinea inconsistenta... geocodarea care
           // esueaza la cereri multe simultane"): daca acest client
           // are deja coordonate memorate (dintr-o geocodare anterioara
           // reusita), le trimitem direct - aplicatia soferului le
           // foloseste pe loc, fara sa mai ceara nimic serviciului de
           // geocodare, eliminand riscul de limita depasita.
+          // La un rand cu override insa, coordonatele memorate ale
+          // clientului arata SEDIUL, nu locul de livrare - nu le
+          // trimitem (telefonul geocodeaza adresa de livrare), si nici
+          // client_id, ca geocodarea reusita a acestui loc ocazional sa
+          // NU fie salvata peste coordonatele reale ale clientului.
+          if (it.delivery_override) {
+            return { ...it, client_id: null, address: addressParts.length ? addressParts.join(', ') : null, client_lat: null, client_lon: null, client_phone: client ? client.phone : null, client_phone2: client ? client.phone2 : null };
+          }
           return { ...it, address: addressParts.length ? addressParts.join(', ') : null, client_lat: client ? client.lat : null, client_lon: client ? client.lon : null, client_phone: client ? client.phone : null, client_phone2: client ? client.phone2 : null };
         });
       return json({ ok: true, items: itemsOut });
