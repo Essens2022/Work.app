@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v687"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v688"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -1286,7 +1286,7 @@
       todayDeliveryCountBadge = pending || '';
       dpAddTodayDeliveriesToRun(todayDeliveryItems);
       if (currentScreen === 'home') renderHome();
-      if (currentScreen === 'consegne-oggi') { renderConsegneOggiCaricoSummary(); renderConsegneOggiList(); }
+      if (currentScreen === 'consegne-oggi') { caricoFabSync(); renderConsegneOggiCaricoSummary(); renderConsegneOggiList(); }
     });
   }
   // Cerut direct ("totul sa se aggiorneze live, fara intarzieri, usor"):
@@ -1328,10 +1328,15 @@
     html += '<div id="carico-fab" style="position:fixed;left:16px;right:16px;bottom:84px;z-index:15;display:none;">' +
       '<button type="button" class="btn btn-accent" style="width:100%;min-height:60px;font-size:20px;font-weight:900;border-radius:16px;box-shadow:0 6px 18px rgba(232,84,43,.45);border:3px solid #fff;" id="carico-fab-btn">' +
       '<svg width="18" height="15" viewBox="0 0 640 512" fill="currentColor" style="margin-right:8px;vertical-align:-2px;"><path d="M112 0C85.5 0 64 21.5 64 48V96H16c-8.8 0-16 7.2-16 16s7.2 16 16 16H64 272c8.8 0 16 7.2 16 16s-7.2 16-16 16H64 48c-8.8 0-16 7.2-16 16s7.2 16 16 16H64 240c8.8 0 16 7.2 16 16s-7.2 16-16 16H64 16c-8.8 0-16 7.2-16 16s7.2 16 16 16H64 208c8.8 0 16 7.2 16 16s-7.2 16-16 16H64V416c0 53 43 96 96 96s96-43 96-96H384c0 53 43 96 96 96s96-43 96-96h32c17.7 0 32-14.3 32-32s-14.3-32-32-32V288 256 237.3c0-17-6.7-33.3-18.7-45.3L512 114.7c-12-12-28.3-18.7-45.3-18.7H416V48c0-26.5-21.5-48-48-48H112z"/></svg>' +
-      'Carico</button></div>';
+      '<span id="carico-fab-lbl">Carico</span></button></div>';
     el.innerHTML = html;
     document.getElementById('consegne-oggi-back').addEventListener('click', function () { showScreen('home'); });
-    document.getElementById('carico-fab-btn').addEventListener('click', function () { showScreen('carico'); });
+    document.getElementById('carico-fab-btn').addEventListener('click', function () {
+      var rel = todayDeliveryItems.filter(function (i) { return i.status !== 'delivered'; });
+      if (rel.length && !rel.some(function (i) { return i.load_status === 'pending'; })) consegneOggiRestartCarico();
+      else showScreen('carico');
+    });
+    caricoFabSync();
 
     if (!email) { document.getElementById('consegne-oggi-list').innerHTML = '<div style="color:var(--ink-soft,#9a9a9e);font-size:13px;">Accedi per vedere le tue consegne.</div>'; return; }
     fleetCall({ action: 'driver_list_today_deliveries', account_email: email }).then(function (res) {
@@ -1345,7 +1350,7 @@
       // 'skipped') e la fel de PROCESAT ca unul incarcat - butonul
       // Carico ramanea vizibil la nesfarsit daca exista macar un
       // client sarit, chiar daca toti ceilalti erau deja incarcati.
-      if (caricoFab) caricoFab.style.display = todayDeliveryItems.some(function (i) { return i.load_status === 'pending'; }) ? 'block' : 'none';
+      caricoFabSync();
       dpAddTodayDeliveriesToRun(todayDeliveryItems);
       renderConsegneOggiCaricoSummary();
       renderConsegneOggiList();
@@ -1360,6 +1365,22 @@
   // sumarul din Carico, dar ramas la vedere aici, nu doar o data,
   // trecator. Cat timp mai exista clienti neprocesati, containerul
   // ramane gol - lista simpla, ca pana acum.
+  // Butonul mare "Carico" ramane MEREU vizibil cat timp exista livrari
+  // de azi (cerut: "butonul carica a disparut"). Daca mai e de incarcat,
+  // deschide Carico; daca totul e deja incarcat, devine "Rivedi il carico"
+  // si reia incarcarea de la primul client (resetare reala pe server).
+  function caricoFabSync() {
+    var fab = document.getElementById('carico-fab');
+    var btn = document.getElementById('carico-fab-btn');
+    if (!fab || !btn) return;
+    var rel = todayDeliveryItems.filter(function (i) { return i.status !== 'delivered'; });
+    if (!rel.length) { fab.style.display = 'none'; return; }
+    fab.style.display = 'block';
+    var done = !rel.some(function (i) { return i.load_status === 'pending'; });
+    var lbl = document.getElementById('carico-fab-lbl');
+    if (lbl) lbl.textContent = done ? 'Rivedi il carico' : 'Carico';
+  }
+
   function renderConsegneOggiCaricoSummary() {
     var container = document.getElementById('consegne-oggi-carico-summary');
     if (!container) return;
@@ -1433,8 +1454,7 @@
       return fleetCall({ action: 'driver_update_load_status', account_email: email, item_id: it.id, load_status: 'pending' });
     })).then(function () {
       relevant.forEach(function (it) { it.load_status = 'pending'; });
-      var caricoFab = document.getElementById('carico-fab');
-      if (caricoFab) caricoFab.style.display = 'block';
+      caricoFabSync();
       renderConsegneOggiCaricoSummary();
       showScreen('carico');
     });
