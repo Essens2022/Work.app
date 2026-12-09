@@ -1612,6 +1612,7 @@
         <input type="text" id="clientSearchInput" placeholder="Cerca per nome, città, zona…" style="width:100%;box-sizing:border-box;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:11px 14px;color:var(--ink);font-size:14px;margin-top:10px;">
       </div>
       <div class="main-inner">
+        <div id="clientChangesBox" style="display:none;"></div>
         <div id="clientsByDriverView">
           <div id="clientsByDriverList"></div>
         </div>
@@ -4128,7 +4129,55 @@
       return d ? (d.nome || d.account_email) : email;
     }
 
+    // O singura fisa de client pentru sofer si administrare: ce schimba
+    // soferul (coordonate, telefon) se aplica imediat, iar aici
+    // administratorul vede vechi -> nou si poate CONFIRMA sau ANULA.
+    function renderClientChanges(changes) {
+      var box = document.getElementById('clientChangesBox');
+      if (!box) return;
+      if (!changes || !changes.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+      function fmt(k, v) {
+        if (v === null || v === undefined || v === '') return '—';
+        if (k === 'lat' || k === 'lon') return Number(v).toFixed(5);
+        return esc(String(v));
+      }
+      var names = { lat: 'Latitudine', lon: 'Longitudine', phone: 'Telefono', phone2: 'Telefono 2' };
+      var rows = changes.map(function (c) {
+        var who = (c.by_email || 'autista').split('@')[0];
+        var cl = c.fleet_clients || {};
+        var diffs = Object.keys(c.new_values || {}).map(function (k) {
+          return '<div style="font-size:13px;color:var(--ink-soft);margin-top:3px;">' + (names[k] || esc(k)) + ': <span style="text-decoration:line-through;">' + fmt(k, (c.old_values || {})[k]) + '</span> → <b style="color:var(--ink);">' + fmt(k, c.new_values[k]) + '</b></div>';
+        }).join('');
+        return '<div style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:8px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">' +
+          '<div style="flex:1;min-width:200px;"><b style="color:var(--ink);font-size:14px;">' + esc(cl.name || 'Cliente') + '</b> <span style="font-size:12px;color:var(--ink-soft);">· modificato da ' + esc(who) + '</span>' + diffs + '</div>' +
+          '<button type="button" class="btn btn-accent" data-chg="' + esc(c.id) + '" data-dec="confirm" style="min-height:40px;">✓ Conferma</button>' +
+          '<button type="button" class="btn btn-ghost" data-chg="' + esc(c.id) + '" data-dec="revert" style="min-height:40px;">↩ Annulla</button></div>';
+      }).join('');
+      box.style.display = '';
+      box.innerHTML = '<div style="background:var(--amber-soft,#FFF4DC);border:2px solid var(--amber,#F2A516);border-radius:16px;padding:14px 16px;margin-bottom:16px;">' +
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><b style="font-size:15px;color:var(--ink);flex:1;">Modifiche degli autisti da confermare (' + changes.length + ')</b>' +
+        '<button type="button" class="btn btn-accent" id="clientChangesConfirmAll" style="min-height:40px;">✓ Conferma tutte</button></div>' +
+        '<div style="font-size:12.5px;color:var(--ink-soft);margin-top:4px;">Le modifiche sono già attive per l\'autista. Conferma per tenerle, Annulla per tornare ai dati precedenti.</div>' + rows + '</div>';
+      function resolve(ids, dec) {
+        call({ action: 'fleet_resolve_client_change', slug: slug, password: password, ids: ids, decision: dec }).then(function (res) {
+          if (res && res.ok) { loadClientChanges(); if (dec === 'revert') loadClients(); }
+          else alert((res && res.error) || 'Errore, riprova.');
+        });
+      }
+      box.querySelectorAll('button[data-chg]').forEach(function (b) {
+        b.addEventListener('click', function () { b.disabled = true; resolve([b.dataset.chg], b.dataset.dec); });
+      });
+      var all = document.getElementById('clientChangesConfirmAll');
+      if (all) all.addEventListener('click', function () { all.disabled = true; resolve(changes.map(function (c) { return c.id; }), 'confirm'); });
+    }
+    function loadClientChanges() {
+      call({ action: 'fleet_list_client_changes', slug: slug, password: password }).then(function (res) {
+        if (res && res.ok) renderClientChanges(res.changes);
+      }).catch(function () {});
+    }
+
     function loadClients() {
+      loadClientChanges();
       if (lastClients) { renderClients(lastClients); renderClientsByDriver(lastClients); }
       else document.getElementById('clientsList').innerHTML = '<div class="empty-note">Caricamento…</div>';
       call({ action: 'fleet_list_clients', slug: slug, password: password }).then(function (res) {
