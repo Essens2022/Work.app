@@ -39,25 +39,47 @@
   mechanism, since there's no real per-fleet routing on this host.
 -->
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap');
+  @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap');
 
+  /* Cerut direct ("paginii sa-i dai stil model ca la librava, in
+     librava pagina administrativa este foarte intuitiva"): aceeasi
+     paleta si acelasi limbaj vizual ca panoul de administrare Librava
+     - fundal deschis salvie, panouri albe cu umbra fina, accent verde
+     "pista", butoane principale chihlimbar, font Figtree, meniu pe
+     fond verde-inchis. Tema implicita e cea DESCHISA (ca la Librava);
+     cea intunecata ramane disponibila din acelasi comutator. */
   :root {
-    --bg: #0E0E0F;
-    --surface: #17181A;
-    --surface-2: #1F2023;
-    --line: #2A2B2E;
-    --accent: #E8542B;
-    --accent-soft: rgba(232,84,43,.14);
-    --ink: #F5F3EF;
-    --ink-soft: #8B8D93;
-    --green: #34A874;
-    --green-soft: rgba(52,168,116,.14);
-    --amber: #D9A441;
+    --bg: #EDF0E9;
+    --surface: #FFFFFF;
+    --surface-2: #F6F8F3;
+    --line: #D5DBD0;
+    --accent: #4F7F33;
+    --accent-soft: #E4F0D8;
+    --ink: #151B1A;
+    --ink-soft: #46524E;
+    --green: #1F8A57;
+    --green-soft: rgba(31,138,87,.12);
+    --amber: #E39B2E;
+    --warn: #A9752A;
+    --danger: #B42318;
+    --cta: #F2A541;
+    --cta-hover: #E8932A;
+    --cta-ink: #1C1407;
+    --hdr: #1C2B2D;
+    --hdr-2: #27393B;
+    --hdr-fg: #FFFFFF;
+    --hdr-muted: #C3CEC9;
+    --hdr-active: #A4D17F;
+    --shadow: 0 1px 2px rgba(20,30,25,.08), 0 2px 8px rgba(20,30,25,.06);
   }
-  html[data-theme="light"] {
-    --bg: #FFFFFF; --surface: #F6F6F7; --surface-2: #EDEDF0; --line: #DCDCE1;
-    --accent: #E8542B; --accent-soft: rgba(232,84,43,.10);
-    --ink: #1A1B1E; --ink-soft: #6B6D74; --green: #1F8A57; --green-soft: rgba(31,138,87,.10); --amber: #A9752A;
+  html[data-theme="dark"] {
+    --bg: #0E1415; --surface: #172021; --surface-2: #1D2829; --line: #2C3A3B;
+    --accent: #A4D17F; --accent-soft: #233322;
+    --ink: #E5EBE6; --ink-soft: #9DABA5; --green: #34A874; --green-soft: rgba(52,168,116,.14); --amber: #F0B458;
+    --warn: #F0B458; --danger: #FF8A7A;
+    --cta: #F2A541; --cta-hover: #F7B865; --cta-ink: #1C1407;
+    --hdr: #111C1D; --hdr-2: #1A2A2B; --hdr-fg: #F2F5F2; --hdr-muted: #A9B7B1; --hdr-active: #A4D17F;
+    --shadow: 0 1px 2px rgba(0,0,0,.4);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -69,12 +91,15 @@
   body {
     background: var(--bg);
     color: var(--ink);
-    font-family: 'Inter', sans-serif;
+    font-family: 'Figtree', -apple-system, 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
+  /* Titluri ca la Librava: acelasi font ca restul paginii, doar mai
+     apasat - nu un font ingust separat, care dadea aerul "de alta
+     aplicatie" fata de restul. */
   h1, h2, h3, .display {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-weight: 800;
+    font-family: 'Figtree', -apple-system, 'Segoe UI', Roboto, sans-serif;
+    font-weight: 700;
     letter-spacing: -.01em;
   }
 
@@ -83,27 +108,39 @@
 
   /* ---------- Shared shell ---------- */
   .shell { display: flex; height: 100vh; }
+  /* Meniul lateral pe fondul verde-inchis al antetului Librava, cu
+     elementul activ marcat in verdele "pista" - aceeasi identitate
+     vizuala ca acolo, in ambele teme. */
   .rail {
-    width: 232px; flex: none; background: var(--surface);
-    border-right: 1px solid var(--line); padding: 24px 16px;
-    display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
+    width: 232px; flex: none; background: var(--hdr);
+    border-right: none; padding: 24px 16px;
+    display: flex; flex-direction: column; gap: 3px; overflow-y: auto;
   }
-  .rail-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 22px; }
+  .rail-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 20px; }
   .rail-brand img { width: 30px; height: 30px; border-radius: 8px; }
-  .rail-brand-text { font-size: 15px; font-weight: 800; line-height: 1.15; }
-  .rail-brand-text span { display: block; font-size: 10.5px; font-weight: 600; color: var(--ink-soft); letter-spacing: .02em; }
+  .rail-brand-text { font-size: 15px; font-weight: 800; line-height: 1.15; color: var(--hdr-fg); }
+  .rail-brand-text span { display: block; font-size: 10.5px; font-weight: 600; color: var(--hdr-muted); letter-spacing: .02em; }
+  /* Cerut direct ("toate functiile cat mai intuitiv posibil"):
+     meniul e impartit pe grupuri cu etichete mici, ca ochiul sa
+     gaseasca imediat zona potrivita - Operativo / Gestione /
+     Comunicazione - in loc de o singura lista lunga, amestecata. */
+  .rail-label {
+    font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em;
+    color: rgba(255,255,255,.42); padding: 14px 12px 5px;
+  }
   .rail-item {
     display: flex; align-items: center; gap: 11px; padding: 10px 12px; border-radius: 10px;
-    color: var(--ink-soft); font-size: 14px; font-weight: 600; cursor: pointer;
+    color: var(--hdr-muted); font-size: 14px; font-weight: 600; cursor: pointer;
   }
+  .rail-item:hover { color: var(--hdr-fg); }
   .rail-item svg { width: 18px; height: 18px; flex: none; }
-  .rail-item.on { background: var(--accent-soft); color: var(--accent); }
+  .rail-item.on { background: rgba(147,197,114,.16); color: var(--hdr-active); }
   /* Requested directly ("o sectiune noua, dedicata notificarilor, in
      portal"): a small red dot next to "Notifiche" in the sidebar,
      shown only while at least one notification is still unread —
      same visual language as the driver app's own unread indicators. */
   .notif-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-left: auto; flex: none; }
-  .rail-divider { height: 1px; background: var(--line); margin: 14px 4px; }
+  .rail-divider { height: 1px; background: rgba(255,255,255,.12); margin: 14px 4px; }
   .main { flex: 1; min-width: 0; height: 100vh; overflow-y: auto; }
   /* Requested directly ("de la mobil pana la PC, TV, etc"): fara nicio
      limita de latime, continutul se intindea pe tot ecranul pe un
@@ -231,7 +268,9 @@
      inaltimea, exact ecranul intreg. */
   .annunci-frame-wrap.annunci-modal-fullscreen { position: fixed; inset: 0; z-index: 50; padding: 0; height: auto; }
   .eyebrow { font-size: 13px; color: var(--ink-soft); font-weight: 600; margin-bottom: 6px; }
-  .page-title { font-size: 34px; line-height: 1; }
+  /* Titlu de pagina ca .adm-head h1 din Librava (26px, acelasi font
+     ca restul, nu condensat la 34px). */
+  .page-title { font-size: 26px; line-height: 1.15; }
   /* Requested directly: the descriptive line under a page title
      ("Tutti gli autisti · ultimi 30 giorni", etc.) repeated
      information the title already implied, and just took up extra
@@ -260,13 +299,19 @@
   .topline-compact { flex-direction: column; align-items: stretch; gap: 12px; }
   .filter-row-inline { margin: 0; }
   .filter-row-inline .driver-search { flex: 1; min-width: 160px; max-width: 320px; }
+  /* Butoane ca la Librava: forma "pastila" (colturi complet rotunde),
+     actiunea principala pe chihlimbar cu text inchis, cea secundara
+     alba cu contur - exact perechea btn-buy / btn-ghost de acolo. */
   .btn {
     display: inline-flex; align-items: center; gap: 8px; border: none; cursor: pointer;
-    font-family: 'Inter', sans-serif; font-weight: 700; font-size: 14px; border-radius: 10px;
-    padding: 12px 18px;
+    font-family: 'Figtree', sans-serif; font-weight: 700; font-size: 14px; border-radius: 999px;
+    padding: 12px 20px; transition: background .15s, transform .1s;
   }
-  .btn-accent { background: var(--accent); color: #fff; }
-  .btn-ghost { background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); }
+  .btn:active { transform: scale(.98); }
+  .btn-accent { background: var(--cta); color: var(--cta-ink); }
+  .btn-accent:hover { background: var(--cta-hover); }
+  .btn-ghost { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+  .btn-ghost:hover { background: var(--surface-2); }
 
   /* ---------- Stats + table ---------- */
   /* REAL BUG, parte din acelasi raport: coloanele foloseau 1fr, care
@@ -312,10 +357,10 @@
     display: flex; align-items: center; gap: 14px;
     background: linear-gradient(165deg, rgba(28,26,30,.92) 0%, rgba(14,13,16,.94) 100%);
     backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255,255,255,.08); border-left: 3px solid var(--accent);
+    border: 1px solid rgba(255,255,255,.08); border-left: 3px solid #A4D17F;
     color: #f5f3ef; border-radius: 16px;
     padding: 15px 20px; font-size: 13.5px; letter-spacing: .01em;
-    box-shadow: 0 20px 40px rgba(0,0,0,.45), 0 4px 14px rgba(232,84,43,.18), inset 0 1px 0 rgba(255,255,255,.06);
+    box-shadow: 0 20px 40px rgba(0,0,0,.45), 0 4px 14px rgba(147,197,114,.18), inset 0 1px 0 rgba(255,255,255,.06);
     /* REAL BUG, reported directly and confirmed: translateY(-140%) is
        relative to the element's OWN height — while empty (no alert
        text set yet, or no alert at all this visit), that height is
@@ -334,7 +379,9 @@
     visibility: visible; opacity: 1; transform: translateY(0); pointer-events: auto;
     transition: transform 2.6s cubic-bezier(.16,1,.3,1), opacity .8s ease, visibility 0s linear 0s;
   }
-  .toast-notification svg { color: var(--accent); flex: none; }
+  /* Fundalul toast-ului e mereu inchis (sticla), deci verdele pal fix
+     - nu var(--accent), care in tema deschisa e prea inchis pe negru. */
+  .toast-notification svg { color: #A4D17F; flex: none; }
   .toast-notification b { color: #fff; font-weight: 700; }
   /* Requested for mobile specifically — on desktop, keeps the toast
      within the content area (right of the sidebar) instead of
@@ -369,21 +416,23 @@
      inaltime in orice card din acel rand, indiferent cate randuri
      ocupa eticheta lui in mod real. Acelasi stil e folosit si la
      Panoramica si la Bilancio (clase comune), asa cum a cerut ION. */
+  /* Cardurile de cifre ca .kpi din panoul Librava: panou alb cu umbra
+     fina (fara contur), numar mare cu cifre aliniate tabelar. */
   .stat-card {
-    background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+    background: var(--surface); border: none; box-shadow: var(--shadow); border-radius: 12px;
     padding: 16px 14px;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     text-align: center; gap: 5px;
     min-height: 98px;
   }
-  .stat-num { font-family: 'Barlow Condensed', sans-serif; font-size: 30px; font-weight: 800; line-height: 1; }
+  .stat-num { font-family: 'Figtree', sans-serif; font-size: 26px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
   .stat-label {
     font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
     color: var(--ink-soft); line-height: 1.3;
     min-height: 2.6em; display: flex; align-items: flex-start; justify-content: center;
   }
 
-  .fleet-table { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  .fleet-table { background: var(--surface); border: none; box-shadow: var(--shadow); border-radius: 12px; overflow: hidden; }
 
   /* Requested directly ("arata numarul 4, arata numarul 5, dar nu are
      sens... trebuie numarul sa fie frumos pus, scrisul cumva sa aiba
@@ -414,7 +463,7 @@
      mari de sus — numarul si eticheta lui raman mereu pe loc,
      indiferent cate cifre are numarul. */
   .bilancio-stat-block { text-align: center; width: 92px; flex: 0 0 92px; }
-  .bilancio-stat-num { font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 19px; color: var(--ink); line-height: 1.1; }
+  .bilancio-stat-num { font-family: 'Figtree', sans-serif; font-weight: 800; font-size: 18px; color: var(--ink); line-height: 1.1; font-variant-numeric: tabular-nums; }
   .bilancio-stat-label { font-size: 10.5px; color: var(--ink-soft); margin-top: 3px; white-space: normal; line-height: 1.25; }
 
   /* Requested directly: antetul Bilancio (selector luna + toggle
@@ -430,7 +479,7 @@
   .fleet-name-cell { display: flex; align-items: center; gap: 12px; }
   .fleet-logo {
     width: 40px; height: 40px; border-radius: 10px; background: var(--accent-soft); color: var(--accent);
-    display: flex; align-items: center; justify-content: center; font-family: 'Barlow Condensed'; font-weight: 800; font-size: 16px; flex: none;
+    display: flex; align-items: center; justify-content: center; font-family: 'Figtree', sans-serif; font-weight: 800; font-size: 15px; flex: none;
   }
   .fleet-name { font-weight: 700; font-size: 15px; }
   .fleet-url { font-size: 12.5px; color: var(--ink-soft); }
@@ -443,29 +492,42 @@
   }
   .modal-backdrop.open { display: flex; }
   .modal {
-    background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
-    width: 100%; max-width: 440px; padding: 28px; max-height: 90vh; overflow-y: auto;
+    background: var(--surface); border: none; border-radius: 14px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.35);
+    width: 100%; max-width: 440px; padding: 26px; max-height: 90vh; overflow-y: auto;
   }
   .modal h3 { font-size: 24px; margin: 0 0 6px; }
   .modal p.sub { color: var(--ink-soft); font-size: 13.5px; margin: 0 0 22px; line-height: 1.5; }
   .field { margin-bottom: 16px; }
   .field label { display: block; font-size: 12.5px; font-weight: 700; color: var(--ink-soft); margin-bottom: 7px; }
   .field input, .field select {
-    width: 100%; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
-    padding: 12px 14px; color: var(--ink); font-size: 16px; font-family: 'Inter', sans-serif;
+    width: 100%; background: var(--surface); border: 1px solid #A9B3A8; border-radius: 8px;
+    padding: 11px 13px; color: var(--ink); font-size: 16px; font-family: 'Figtree', sans-serif;
+  }
+  html[data-theme="dark"] .field input, html[data-theme="dark"] .field select { border-color: var(--line); }
+  /* Inel de focus verde "pista", ca pe campurile Librava. */
+  .field input:focus, .field select:focus, .driver-search:focus {
+    outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
   }
   .modal-actions { display: flex; gap: 10px; margin-top: 22px; }
   .modal-actions .btn { flex: 1; justify-content: center; }
-  .error-msg { color: var(--accent); font-size: 13px; margin-top: 10px; display: none; }
+  /* Erorile pe rosu propriu (ca la Librava), nu pe culoarea de accent
+     - accentul e acum verde, iar o eroare verde ar fi derutanta. */
+  .error-msg { color: var(--danger); font-size: 13px; margin-top: 10px; display: none; }
 
   /* ---------- Fleet login page ---------- */
+  /* Login ca pagina "coming soon" a Librava: fundal salvie cu o
+     aura verde-pal sus, cardul alb rotunjit cu umbra adanca. */
   .login-wrap {
     min-height: 100vh; max-height: 100vh; overflow-y: auto; display: flex; align-items: center; justify-content: center;
-    background: radial-gradient(ellipse at top, #1a1310 0%, #0E0E0F 55%);
+    background: radial-gradient(circle at 30% 20%, var(--accent-soft), transparent 60%), var(--bg);
     padding: 24px;
   }
-  html[data-theme="light"] .login-wrap { background: radial-gradient(ellipse at top, #fbeee8 0%, #FFFFFF 55%); }
-  .login-card { width: 100%; max-width: 380px; text-align: center; }
+  .login-card {
+    width: 100%; max-width: 400px; text-align: center;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+    padding: 36px 28px; box-shadow: 0 10px 40px rgba(0,0,0,.08);
+  }
   .login-card h1 { font-size: 30px; margin: 0 0 4px; }
   .login-card p.sub { color: var(--ink-soft); font-size: 14px; margin: 0 0 30px; }
   .login-card .field { text-align: left; }
@@ -476,7 +538,7 @@
   .driver-toolbar { display: flex; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
   .driver-search {
     flex: 1; min-width: 200px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
-    padding: 11px 16px; color: var(--ink); font-size: 16px; font-family: 'Inter', sans-serif;
+    padding: 11px 16px; color: var(--ink); font-size: 16px; font-family: 'Figtree', sans-serif;
   }
   .driver-card {
     /* Fixed pixel widths on the first/last columns (avatar, actions)
@@ -664,7 +726,7 @@
   .filter-row { display: flex; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
   .filter-select, .filter-row input {
     background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
-    padding: 11px 16px; color: var(--ink); font-size: 16px; font-family: 'Inter', sans-serif; font-weight: 600;
+    padding: 11px 16px; color: var(--ink); font-size: 16px; font-family: 'Figtree', sans-serif; font-weight: 600;
   }
   /* Requested directly: Storico consegne grouped by day, matching the
      driver app's own history screen exactly — a day header, then each
@@ -746,7 +808,7 @@
      .doc-row exactly as before. */
   .vehicle-card {
     display: flex; align-items: flex-start; gap: 14px;
-    padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px;
+    padding: 16px 18px; border: none; box-shadow: var(--shadow); border-radius: 12px; margin-bottom: 10px;
     background: var(--surface);
   }
   .vehicle-card-icon {
@@ -765,7 +827,7 @@
     width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2);
     color: var(--ink-soft); cursor: pointer; display: flex; align-items: center; justify-content: center;
   }
-  .vehicle-card-actions button.vehicle-delete-btn:hover { color: #E8542B; border-color: #E8542B; }
+  .vehicle-card-actions button.vehicle-delete-btn:hover { color: var(--danger); border-color: var(--danger); }
   .vehicle-card-actions button.vehicle-edit-btn:hover { color: var(--accent); border-color: var(--accent); }
 
   /* ---------- Impostazioni (fleet settings) ---------- */
@@ -845,7 +907,7 @@
      specific aici, ca sa castige de fapt regula corecta. */
   .pw-field-wrap .pw-field-input {
     width: 100%; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
-    padding: 11px 44px 11px 16px; color: var(--ink); font-size: 16px; font-family: 'Inter', sans-serif;
+    padding: 11px 44px 11px 16px; color: var(--ink); font-size: 16px; font-family: 'Figtree', sans-serif;
   }
   .pw-field-toggle {
     position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
@@ -889,13 +951,13 @@
   body.screen-annunci-active .top-actions { display: none; }
   .top-export-btn { padding: 8px 12px; font-size: 12.5px; gap: 5px; }
   .theme-toggle {
-    width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line);
+    width: 40px; height: 40px; border-radius: 999px; border: 1px solid var(--line);
     background: var(--surface); color: var(--ink); cursor: pointer;
     display: flex; align-items: center; justify-content: center;
   }
   .theme-toggle svg { width: 19px; height: 19px; }
-  html[data-theme="light"] .theme-toggle .icon-moon { display: none; }
-  html:not([data-theme="light"]) .theme-toggle .icon-sun { display: none; }
+  html:not([data-theme="dark"]) .theme-toggle .icon-moon { display: none; }
+  html[data-theme="dark"] .theme-toggle .icon-sun { display: none; }
 
   /* Pagina Annunci: buton mic doar pe mobil — pe desktop, aceeasi
      functie e deja acoperita de intrarea permanenta din bara
@@ -913,7 +975,7 @@
      Inversata (filter: invert) doar in tema intunecata, ca sa devina
      alba/deschisa exact acolo unde are nevoie sa fie vizibila —
      neschimbata in tema light, unde era deja corecta. */
-  html:not([data-theme="light"]) input[type="date"]::-webkit-calendar-picker-indicator {
+  html[data-theme="dark"] input[type="date"]::-webkit-calendar-picker-indicator {
     filter: invert(1);
   }
 
@@ -1405,7 +1467,7 @@
     </div>
     <div class="field">
       <label>Note (opzionale)</label>
-      <textarea id="vehicleNoteInput" rows="2" style="width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--ink);font-size:14px;font-family:'Inter',sans-serif;resize:vertical;"></textarea>
+      <textarea id="vehicleNoteInput" rows="2" style="width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--ink);font-size:14px;font-family:'Figtree',sans-serif;resize:vertical;"></textarea>
     </div>
     <div class="error-msg" id="vehicleModalError"></div>
     <div class="modal-actions">
@@ -1571,7 +1633,7 @@
     </div>
     <div class="field">
       <label>Note (opzionale)</label>
-      <textarea id="clientNoteInput" rows="2" style="width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--ink);font-size:14px;font-family:'Inter',sans-serif;resize:vertical;"></textarea>
+      <textarea id="clientNoteInput" rows="2" style="width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--ink);font-size:14px;font-family:'Figtree',sans-serif;resize:vertical;"></textarea>
     </div>
     <div class="error-msg" id="clientModalError"></div>
     <div class="modal-actions">
@@ -1906,7 +1968,7 @@
             </button>
           </div>
         </div>
-        <div id="changePwError" style="display:none;color:#E8542B;font-size:13px;margin-bottom:12px;"></div>
+        <div id="changePwError" style="display:none;color:var(--danger);font-size:13px;margin-bottom:12px;"></div>
         <div id="changePwSuccess" style="display:none;color:var(--green);font-size:13px;margin-bottom:12px;">✓ Password aggiornata</div>
         <button class="btn btn-accent" id="changePwSubmitBtn">Salva nuova password</button>
       </div>
@@ -2003,21 +2065,25 @@
 
 <script>
   (function () {
-    if (localStorage.getItem('adb_fleet_theme') === 'light') document.documentElement.setAttribute('data-theme', 'light');
+    // Tema implicita e acum cea DESCHISA (stil Librava) - doar cine a
+    // ales explicit tema intunecata o pastreaza.
+    if (localStorage.getItem('adb_fleet_theme') === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
   })();
 </script>
 
 <script>
 (function () {
   document.getElementById('themeToggle').addEventListener('click', function () {
-    var isLight = document.documentElement.getAttribute('data-theme') === 'light';
-    var newTheme = isLight ? 'dark' : 'light';
-    if (isLight) {
+    // Polaritate inversata odata cu stilul Librava: implicit = deschis
+    // (fara atribut), data-theme="dark" = intunecat.
+    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    var newTheme = isDark ? 'light' : 'dark';
+    if (isDark) {
       document.documentElement.removeAttribute('data-theme');
-      localStorage.setItem('adb_fleet_theme', 'dark');
-    } else {
-      document.documentElement.setAttribute('data-theme', 'light');
       localStorage.setItem('adb_fleet_theme', 'light');
+    } else {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      localStorage.setItem('adb_fleet_theme', 'dark');
     }
     // Raportat direct ("cand apas scuro... insasi pagina ramane mereu
     // alba"): pagina de Annunci, incarcata in cadrul de mai jos, are
@@ -2745,7 +2811,7 @@
         // fi atins vreodata comutatorul in ACEASTA sesiune), pagina de
         // Annunci trebuie sa porneasca deja cu aceeasi tema, nu cu
         // propria ei valoare, posibil diferita, salvata separat.
-        var fleetIsLight = document.documentElement.getAttribute('data-theme') === 'light';
+        var fleetIsLight = document.documentElement.getAttribute('data-theme') !== 'dark';
         localStorage.setItem('adb_annunci_theme', fleetIsLight ? 'light' : 'dark');
         // Cerut direct ("sa unim la fletul la bacheca... o pagina cu
         // trei intrari"): modul Fleet traieste acum direct in
@@ -2822,6 +2888,31 @@
       item.addEventListener('click', openAnnunciPage);
       var divider = rail.querySelector('.rail-divider');
       if (divider) rail.insertBefore(item, divider); else rail.appendChild(item);
+    });
+
+    // Cerut direct ("toate functiile cat mai intuitiv posibil... in
+    // librava pagina administrativa este foarte intuitiva"): meniul
+    // lateral e rearanjat pe grupuri logice cu etichete - Operativo
+    // (lucrul de zi cu zi), Gestione (oameni si mijloace), Comunicazione
+    // - in loc de lista lunga amestecata de pana acum. Elementele sunt
+    // DOAR mutate (appendChild muta, nu copiaza), deci isi pastreaza
+    // click-listener-ele si punctul rosu de notificari deja legate.
+    // Ruleaza dupa injectorul de "Annunci" de mai sus, ca si el sa
+    // primeasca locul lui in grupul potrivit.
+    document.querySelectorAll('.rail').forEach(function (rail) {
+      var panoramica = null, autisti = null;
+      rail.querySelectorAll('.rail-item[data-goto="panoramica"]').forEach(function (el) {
+        if (el.textContent.trim().indexOf('Autisti') === 0) autisti = el; else panoramica = el;
+      });
+      function byGoto(g) { return rail.querySelector('.rail-item[data-goto="' + g + '"]'); }
+      function label(txt) { var d = document.createElement('div'); d.className = 'rail-label'; d.textContent = txt; return d; }
+      var order = [
+        label('Operativo'), panoramica, byGoto('consegne'), byGoto('mappa'), byGoto('documenti'),
+        label('Gestione'), autisti, byGoto('clienti'), byGoto('veicoli'), byGoto('bilancio'),
+        label('Comunicazione'), rail.querySelector('.rail-annunci'), byGoto('notifiche'),
+        rail.querySelector('.rail-divider'), byGoto('impostazioni'), rail.querySelector('a.rail-item')
+      ];
+      order.forEach(function (el) { if (el) rail.appendChild(el); });
     });
     // Reia exact ecranul pe care era inainte de refresh (vezi mai sus,
     // in goToScreen) — implicit Panoramica daca nu exista niciun ecran
@@ -3542,7 +3633,7 @@
         if (!dateStr) return '<span style="color:var(--ink-soft);">Non impostata</span>';
         var isPast = dateStr < todayStr;
         var soon = !isPast && dateStr <= new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-        var color = isPast ? '#E8542B' : (soon ? 'var(--amber)' : 'var(--ink)');
+        var color = isPast ? 'var(--danger)' : (soon ? 'var(--amber)' : 'var(--ink)');
         var when = new Date(dateStr).toLocaleDateString('it-IT');
         return '<span style="color:' + color + ';font-weight:' + (isPast || soon ? '700' : '400') + ';">' + when + '</span>';
       }
@@ -3852,7 +3943,7 @@
     function assignmentBadge(client) {
       if (client.assignment_source === 'manual') return '<span class="chip" style="background:rgba(60,184,120,.15);color:#3CB878;">Manuale</span>';
       if (client.assignment_source === 'history') return '<span class="chip" style="background:rgba(60,184,120,.15);color:#3CB878;">Cronologia</span>';
-      if (client.assigned_driver_email) return '<span class="chip" style="background:rgba(232,84,43,.15);color:#E8542B;">Da confermare</span>';
+      if (client.assigned_driver_email) return '<span class="chip" style="background:rgba(242,165,65,.18);color:var(--warn);">Da confermare</span>';
       return '<span class="chip">Non assegnato</span>';
     }
 
@@ -3966,7 +4057,7 @@
       var matchingUnassigned = unassigned.filter(matches);
       if (matchingUnassigned.length) {
         html += '<div class="client-driver-card" data-driver-email="" style="background:var(--surface);border:1px dashed var(--accent);border-radius:16px;padding:18px;cursor:pointer;">' +
-          '<div style="width:40px;height:40px;border-radius:50%;background:rgba(232,84,43,.12);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;margin-bottom:10px;">?</div>' +
+          '<div style="width:40px;height:40px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;margin-bottom:10px;">?</div>' +
           '<b style="font-size:15px;display:block;color:var(--accent);">Da assegnare</b>' +
           '<span style="color:var(--ink-soft);font-size:12px;">' + matchingUnassigned.length + (matchingUnassigned.length === 1 ? ' cliente' : ' clienti') + '</span>' +
         '</div>';
@@ -4055,7 +4146,7 @@
       var name = email ? nameByEmailGlobal(email) : 'Da assegnare';
       var count = lastClients.filter(function (c) { return (c.assigned_driver_email || '') === driverModalCurrentEmail; }).length;
       document.getElementById('driverClientsAvatar').textContent = email ? initials(name) : '?';
-      document.getElementById('driverClientsAvatar').style.background = email ? 'var(--accent)' : 'rgba(232,84,43,.12)';
+      document.getElementById('driverClientsAvatar').style.background = email ? 'var(--accent)' : 'var(--accent-soft)';
       document.getElementById('driverClientsAvatar').style.color = email ? '#fff' : 'var(--accent)';
       document.getElementById('driverClientsName').textContent = name;
       document.getElementById('driverClientsCount').textContent = count + (count === 1 ? ' cliente' : ' clienti');
@@ -4432,7 +4523,7 @@
     var zoneMap = null;
     var zoneMapDrawing = false;
     var zoneMapDrawPoints = [];
-    var ZONE_MAP_COLORS = ['#E8542B', '#3C8CE8', '#34A874', '#D9A441', '#9B59B6', '#E84393', '#16A2B8', '#7F8C8D'];
+    var ZONE_MAP_COLORS = ['#4F7F33', '#3C8CE8', '#34A874', '#D9A441', '#9B59B6', '#E84393', '#16A2B8', '#7F8C8D'];
 
     function zoneMapColorForDriver(email) {
       var emails = currentDrivers.map(function (d) { return d.account_email; });
@@ -4531,9 +4622,9 @@
         zoneMap.addLayer({ id: 'zone-polys-line', type: 'line', source: 'zone-polys', paint: { 'line-color': ['get', 'color'], 'line-width': 2 } });
         zoneMap.addLayer({ id: 'zone-polys-label', type: 'symbol', source: 'zone-polys', layout: { 'text-field': ['get', 'label'], 'text-size': 13 }, paint: { 'text-color': ['get', 'color'], 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } });
         zoneMap.addSource('zone-draft', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-        zoneMap.addLayer({ id: 'zone-draft-fill', type: 'fill', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'fill'], paint: { 'fill-color': '#E8542B', 'fill-opacity': 0.15 } });
-        zoneMap.addLayer({ id: 'zone-draft-line', type: 'line', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'line'], paint: { 'line-color': '#E8542B', 'line-width': 2, 'line-dasharray': [2, 1] } });
-        zoneMap.addLayer({ id: 'zone-draft-points', type: 'circle', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'point'], paint: { 'circle-radius': ['case', ['==', ['get', 'first'], 1], 8, 5], 'circle-color': '#ffffff', 'circle-stroke-color': '#E8542B', 'circle-stroke-width': 2 } });
+        zoneMap.addLayer({ id: 'zone-draft-fill', type: 'fill', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'fill'], paint: { 'fill-color': '#4F7F33', 'fill-opacity': 0.15 } });
+        zoneMap.addLayer({ id: 'zone-draft-line', type: 'line', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'line'], paint: { 'line-color': '#4F7F33', 'line-width': 2, 'line-dasharray': [2, 1] } });
+        zoneMap.addLayer({ id: 'zone-draft-points', type: 'circle', source: 'zone-draft', filter: ['==', ['get', 'kind'], 'point'], paint: { 'circle-radius': ['case', ['==', ['get', 'first'], 1], 8, 5], 'circle-color': '#ffffff', 'circle-stroke-color': '#4F7F33', 'circle-stroke-width': 2 } });
         zoneMapRenderPolygons();
         zoneMapFitToContent();
       });
