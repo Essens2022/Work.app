@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v686"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v687"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -1286,8 +1286,20 @@
       todayDeliveryCountBadge = pending || '';
       dpAddTodayDeliveriesToRun(todayDeliveryItems);
       if (currentScreen === 'home') renderHome();
+      if (currentScreen === 'consegne-oggi') { renderConsegneOggiCaricoSummary(); renderConsegneOggiList(); }
     });
   }
+  // Cerut direct ("totul sa se aggiorneze live, fara intarzieri, usor"):
+  // lista de azi se reimprospateaza singura la 45 de secunde cat aplicatia
+  // e in prim-plan si imediat cand soferul revine in ea. O singura cerere
+  // mica; geocodarea ruleaza doar pentru opririle noi, iar opririle care
+  // nu mai sunt la sofer pe server dispar singure.
+  setInterval(function () {
+    if (!document.hidden && navigator.onLine !== false) loadTodayDeliveryBadge();
+  }, 45000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) loadTodayDeliveryBadge();
+  });
   function renderConsegneOggi() {
     var el = document.getElementById('screen-consegne-oggi');
     var email = currentAccountEmail();
