@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v681"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v682"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -1307,14 +1307,14 @@
     html += '<div id="consegne-oggi-carico-summary"></div>';
     html += '<div id="consegne-oggi-warning"></div>';
     html += '</div>';
-    html += '<div style="padding:12px 16px 100px;" id="consegne-oggi-list"><div style="color:var(--ink-soft,#9a9a9e);font-size:13px;">Caricamento…</div></div>';
+    html += '<div style="padding:12px 16px 190px;" id="consegne-oggi-list"><div style="color:var(--ink-soft,#9a9a9e);font-size:13px;">Caricamento…</div></div>';
     // Cerut direct, aprobat prin machet ("un buton... apare deasupra
     // barei cam 2-3 cm... nu scroleaza... apare atunci cand se
     // adauga consignele"): buton fix, deasupra listei ce se
     // scroleaza - vizibil doar cand exista macar un client de
     // incarcat, ascuns automat cand toti sunt deja incarcati.
     html += '<div id="carico-fab" style="position:fixed;left:16px;right:16px;bottom:84px;z-index:15;display:none;">' +
-      '<button class="btn btn-accent" style="width:100%;" id="carico-fab-btn">' +
+      '<button type="button" class="btn btn-accent" style="width:100%;min-height:60px;font-size:20px;font-weight:900;border-radius:16px;box-shadow:0 6px 18px rgba(232,84,43,.45);border:3px solid #fff;" id="carico-fab-btn">' +
       '<svg width="18" height="15" viewBox="0 0 640 512" fill="currentColor" style="margin-right:8px;vertical-align:-2px;"><path d="M112 0C85.5 0 64 21.5 64 48V96H16c-8.8 0-16 7.2-16 16s7.2 16 16 16H64 272c8.8 0 16 7.2 16 16s-7.2 16-16 16H64 48c-8.8 0-16 7.2-16 16s7.2 16 16 16H64 240c8.8 0 16 7.2 16 16s-7.2 16-16 16H64 16c-8.8 0-16 7.2-16 16s7.2 16 16 16H64 208c8.8 0 16 7.2 16 16s-7.2 16-16 16H64V416c0 53 43 96 96 96s96-43 96-96H384c0 53 43 96 96 96s96-43 96-96h32c17.7 0 32-14.3 32-32s-14.3-32-32-32V288 256 237.3c0-17-6.7-33.3-18.7-45.3L512 114.7c-12-12-28.3-18.7-45.3-18.7H416V48c0-26.5-21.5-48-48-48H112z"/></svg>' +
       'Carico</button></div>';
     el.innerHTML = html;
@@ -1467,29 +1467,47 @@
 
     if (warningEl) warningEl.innerHTML = runClients.length ? '<div style="margin:0 16px 12px;background:var(--accent-soft,rgba(232,84,43,.1));color:var(--accent,#E8542B);border-radius:12px;padding:10px 14px;font-size:12.5px;font-weight:700;">Queste consegne sono nel tuo Percorso — segnale consegnate da lì. Qui puoi solo riordinare o rimuovere.</div>' : '';
     var html = '';
+    var btnStyle = 'min-height:44px;padding:0 14px;border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;border:2px solid var(--ink,#1d1d1f);background:var(--surface,#fff);color:var(--ink,#1d1d1f);';
+    var chipStyle = 'display:inline-block;border-radius:100px;padding:5px 12px;font-size:14px;font-weight:800;';
+    if (runClients.length) {
+      html += '<div style="background:#0F9D8C;color:#fff;border-radius:14px;padding:12px 16px;margin-bottom:14px;font-size:15px;font-weight:700;line-height:1.35;">' +
+        'Ordine di consegna 1 → ' + runClients.length + '. Al Carico si parte dall\'ultima fermata (' + runClients.length + ') e si finisce con la prima (1).</div>';
+    }
 
     runClients.forEach(function (c, idx) {
       var it = byId[c.deliveryItemId];
-      var statusBadge = '';
-      if (it.status === 'delivered') statusBadge = '<span style="background:var(--teal-soft,rgba(15,157,140,.14));color:var(--teal,#0F9D8C);border-radius:100px;padding:3px 10px;font-size:11.5px;font-weight:800;">✓ Consegnato</span>';
-      else if (it.status === 'not_delivered') statusBadge = '<span style="background:var(--danger-soft,#FBE4E1);color:var(--danger,#D64545);border-radius:100px;padding:3px 10px;font-size:11.5px;font-weight:800;">✕ Non consegnato</span>';
-      else statusBadge = '<span style="background:var(--surface-2,#1c1c1e);color:var(--ink-soft,#9a9a9e);border-radius:100px;padding:3px 10px;font-size:11.5px;font-weight:800;">In attesa</span>';
-      html += '<div style="background:var(--surface,#151517);border-radius:14px;padding:14px 16px;margin-bottom:10px;display:flex;gap:10px;align-items:center;">' +
-        '<div style="display:flex;flex-direction:column;gap:2px;">' +
-        '<button class="consegne-oggi-up" data-idx="' + idx + '" ' + (idx === 0 ? 'disabled style="opacity:.3;"' : '') + ' style="background:none;border:none;color:var(--ink-soft,#9a9a9e);cursor:pointer;padding:2px;">▲</button>' +
-        '<button class="consegne-oggi-down" data-idx="' + idx + '" ' + (idx === runClients.length - 1 ? 'disabled style="opacity:.3;"' : '') + ' style="background:none;border:none;color:var(--ink-soft,#9a9a9e);cursor:pointer;padding:2px;">▼</button>' +
+      var statusBadge;
+      if (it.status === 'delivered') statusBadge = '<span style="' + chipStyle + 'background:#0F9D8C;color:#fff;">✓ Consegnato</span>';
+      else if (it.status === 'not_delivered') statusBadge = '<span style="' + chipStyle + 'background:#D64545;color:#fff;">✕ Non consegnato</span>';
+      else statusBadge = '<span style="' + chipStyle + 'background:#FFE9B8;color:#7a4b00;">In attesa</span>';
+      var colli = caricoClientColli(it), nBolle = caricoClientBolle(it);
+      var comune = it.delivery_comune || '';
+      html += '<div style="background:var(--surface,#fff);border:2px solid var(--line,#d6d6db);border-radius:18px;padding:14px;margin-bottom:12px;box-shadow:0 2px 10px rgba(0,0,0,.08);">' +
+        '<div style="display:flex;gap:12px;align-items:flex-start;">' +
+          '<div style="flex:none;width:44px;height:44px;border-radius:50%;background:#E8542B;color:#fff;display:flex;align-items:center;justify-content:center;font-size:21px;font-weight:900;">' + (idx + 1) + '</div>' +
+          '<div style="flex:1;min-width:0;">' +
+            '<div style="font-size:18px;font-weight:900;color:var(--ink,#1d1d1f);line-height:1.2;">' + escapeHtml(it.client_name) + '</div>' +
+            (comune ? '<div style="font-size:15px;font-weight:700;color:var(--ink,#1d1d1f);opacity:.8;margin-top:3px;">📍 ' + escapeHtml(comune) + (c.approx ? ' <span style="font-weight:600;">· posizione approssimativa</span>' : '') + '</div>' : '') +
+            '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;">' +
+              (colli ? '<span style="' + chipStyle + 'background:#E8542B;color:#fff;">' + colli + (colli === 1 ? ' collo' : ' colli') + '</span>' : '') +
+              '<span style="' + chipStyle + 'background:#1f2d4a;color:#fff;">' + nBolle + (nBolle === 1 ? ' bolla' : ' bolle') + '</span>' +
+              statusBadge +
+            '</div>' +
+            (it.merchandise_note ? '<div style="font-size:14px;color:var(--ink,#1d1d1f);opacity:.8;margin-top:8px;">' + escapeHtml(it.merchandise_note) + '</div>' : '') +
+          '</div>' +
         '</div>' +
-        '<div style="flex:1;min-width:0;"><b style="font-size:14.5px;">' + escapeHtml(it.client_name) + '</b>' +
-        (it.merchandise_note ? '<div style="font-size:12.5px;color:var(--ink-soft,#9a9a9e);margin-top:3px;">' + escapeHtml(it.merchandise_note) + '</div>' : '') +
-        '</div>' + statusBadge +
-        '<button class="consegne-oggi-remove" data-delivery-item-id="' + it.id + '" style="background:none;border:none;color:var(--ink-soft,#9a9a9e);font-size:18px;cursor:pointer;padding:2px 6px;">✕</button>' +
+        '<div style="display:flex;gap:8px;margin-top:12px;">' +
+          '<button type="button" class="consegne-oggi-up" data-idx="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + ' style="' + btnStyle + 'flex:1;' + (idx === 0 ? 'opacity:.35;' : '') + '">▲ Su</button>' +
+          '<button type="button" class="consegne-oggi-down" data-idx="' + idx + '" ' + (idx === runClients.length - 1 ? 'disabled' : '') + ' style="' + btnStyle + 'flex:1;' + (idx === runClients.length - 1 ? 'opacity:.35;' : '') + '">▼ Giù</button>' +
+          '<button type="button" class="consegne-oggi-remove" data-delivery-item-id="' + it.id + '" style="' + btnStyle + 'border-color:#D64545;color:#D64545;">✕ Togli</button>' +
+        '</div>' +
         '</div>';
     });
 
     notYetInRun.forEach(function (it) {
-      html += '<div style="background:var(--surface,#151517);border-radius:14px;padding:14px 16px;margin-bottom:10px;opacity:.6;">' +
-        '<b style="font-size:14.5px;">' + escapeHtml(it.client_name) + '</b>' +
-        '<div style="font-size:12px;color:var(--ink-soft,#9a9a9e);margin-top:3px;">Non ancora nel Percorso — indirizzo non trovato.</div></div>';
+      html += '<div style="background:#FFF3D6;border:2px solid #E8A200;border-radius:18px;padding:14px;margin-bottom:12px;">' +
+        '<div style="font-size:18px;font-weight:900;color:#1d1d1f;">' + escapeHtml(it.client_name) + '</div>' +
+        '<div style="font-size:15px;font-weight:700;color:#7a4b00;margin-top:4px;">⚠ Posizione non trovata — controlla l\'indirizzo con l\'ufficio prima di caricare.</div></div>';
     });
 
     listEl.innerHTML = html;
@@ -1547,7 +1565,36 @@
     return ordered.slice().reverse();
   }
 
+  var caricoOptWaiting = false;
   function renderCaricoScreen() {
+    // Cerut direct ("clientii trebuie sa se puna corect pentru
+    // incarcare, omul nu trebuie sa caute cutia"): ordinea de
+    // incarcare e INVERSA celei de livrare, deci ruta trebuie sa fie
+    // deja optimizata inainte de Carico - altfel se incarca dupa o
+    // ordine care nu e cea in care se livreaza. Daca ruta nu a fost
+    // inca calculata pentru aceste opriri, o calculam acum (cel mult
+    // 15 secunde); daca nu reuseste, se foloseste ordinea curenta.
+    var pend = state.deliveryRun.clients.filter(function (c) { return c.status !== 'completed'; });
+    var sig = pend.map(function (c) { return c.id; }).join(',');
+    if (!caricoOptWaiting && pend.length > 1 && sig !== dpLastAutoOptimizedSignature && dpAutoRiordinaEnabled()) {
+      caricoOptWaiting = true;
+      document.getElementById('screen-carico').innerHTML = '<div style="padding:120px 24px;text-align:center;color:var(--ink);font-size:20px;font-weight:800;">Calcolo l\'ordine di carico…<div style="font-size:15px;font-weight:600;margin-top:10px;opacity:.7;">Carico = ordine inverso delle consegne</div></div>';
+      if (!dpAutoOptimizationInFlight) {
+        dpAutoOptimizationInFlight = true;
+        dpAutoOptimizationSafetyTimer = setTimeout(function () { dpAutoOptimizationInFlight = false; }, 20000);
+        try { dpRunAutoOptimization(); } catch (err) { dpAutoOptimizationInFlight = false; clearTimeout(dpAutoOptimizationSafetyTimer); }
+      }
+      var waited = 0;
+      var iv = setInterval(function () {
+        waited += 500;
+        if (!dpAutoOptimizationInFlight || waited >= 15000) {
+          clearInterval(iv);
+          caricoOptWaiting = false;
+          if (currentScreen === 'carico') renderCaricoScreen();
+        }
+      }, 500);
+      return;
+    }
     caricoOrder = caricoBuildOrder();
     caricoIdx = 0;
     caricoResults = [];
@@ -1593,6 +1640,7 @@
     var it = caricoOrder[caricoIdx];
     var tot = caricoTotals(caricoIdx);
     var total = caricoOrder.length;
+    var grand = caricoTotals(total);
     var pct = total ? Math.round((caricoIdx / total) * 100) : 0;
     var clientColli = caricoClientColli(it);
     var nBolle = caricoClientBolle(it);
@@ -1609,8 +1657,8 @@
       '<div style="height:8px;background:rgba(255,255,255,.2);border-radius:8px;overflow:hidden;margin-bottom:10px;"><div style="height:100%;width:' + pct + '%;background:#2EE6A6;border-radius:8px;"></div></div>' +
       '<div style="display:flex;gap:8px;">' +
       stat(tot.clienti + '/' + total, 'Clienti', '#FFFFFF') +
-      stat(tot.boli, 'Bolle', '#FFD166') +
-      stat(tot.colli, 'Colli', '#2EE6A6') +
+      stat(tot.boli + '/' + grand.boli, 'Bolle', '#FFD166') +
+      stat(tot.colli + '/' + grand.colli, 'Colli', '#2EE6A6') +
       '</div></div>';
     html += '<div style="padding:calc(172px + var(--safe-top,0px)) 14px 128px;">';
     // Cardul clientului: numele mare + totalul de colli foarte vizibil.
@@ -2797,10 +2845,20 @@
     Promise.all(geocodePromises).then(function (resolved) {
       var email = currentAccountEmail();
       resolved.forEach(function (r) {
-        if (!r.result) return; // indirizzo non geocodificabile — saltato, non blocca gli altri
+        // Indirizzo non trovato: se il server ha mandato la posizione
+        // ufficiale del comune di consegna, la fermata entra comunque
+        // nel Percorso (posizione approssimativa) - cosi' Carico ha un
+        // ordine vero e non carica a caso. Mai salvata sul cliente.
+        var approx = false;
+        var geo = r.result;
+        if (!geo && r.item.place_lat != null && r.item.place_lon != null) {
+          geo = { lat: Number(r.item.place_lat), lon: Number(r.item.place_lon), label: '' };
+          approx = true;
+        }
+        if (!geo) return; // nessuna posizione nemmeno dal comune — saltato, non blocca gli altri
         dpInsertNewStop({
           id: uid(), deliveryItemId: r.item.id, fleetClientId: r.item.client_id || null, nome: r.item.client_name, indirizzo: r.item.address,
-          lat: r.result.lat, lon: r.result.lon, status: 'pending',
+          lat: geo.lat, lon: geo.lon, status: 'pending', approx: approx,
           scadenza: r.item.client_time_by || '', nonPrimaDi: r.item.client_time_not_before || '',
           telefono: r.item.client_phone || '', telefono2: r.item.client_phone2 || '',
           codiceCancello: r.item.client_gate_code || '', chiamaPrimaMin: (r.item.client_call_before_min != null ? r.item.client_call_before_min : null)
@@ -2812,8 +2870,8 @@
         // raspuns (nu blocheaza fluxul soferului) si fara sa opreasca
         // nimic daca esueaza - va reincerca pur si simplu geocodarea
         // normal, data viitoare.
-        if (r.item.client_id) {
-          fleetCall({ action: 'driver_save_client_coords', account_email: email, client_id: r.item.client_id, lat: r.result.lat, lon: r.result.lon, label: r.result.label || '' });
+        if (r.item.client_id && !approx) {
+          fleetCall({ action: 'driver_save_client_coords', account_email: email, client_id: r.item.client_id, lat: geo.lat, lon: geo.lon, label: geo.label || '' });
         }
       });
       if (addedAny) {
