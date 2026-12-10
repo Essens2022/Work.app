@@ -1850,7 +1850,10 @@ Deno.serve(async (req) => {
       for (const r of rowsIn) {
         const code = clean(r && r.code, 20);
         if (!code) continue;
-        byCode[code] = { code, name: clean(r.name, 120), gate: clean(r.gate, 120), nb: timeOk(r.nb), by: timeOk(r.by), note: clean(r.note, 500) };
+        // Localitatea din fisier poate avea coada de tipul "PADOVA -Caselle di" sau spatii
+        // nebanale (nbsp): se pastreaza doar numele comunei, ca sa se potriveasca cu harta.
+        const comune = clean(r.comune, 80).replace(/\u00a0/g, ' ').split(/\s+-\s*/)[0].trim();
+        byCode[code] = { code, name: clean(r.name, 120), comune, province: clean(r.province, 4).toUpperCase(), gate: clean(r.gate, 120), nb: timeOk(r.nb), by: timeOk(r.by), note: clean(r.note, 500) };
       }
       const codes = Object.keys(byCode);
       const found: any[] = [];
@@ -1863,6 +1866,20 @@ Deno.serve(async (req) => {
       }
       const foundCodes = new Set(found.map((c: any) => c.client_code));
       const notFound = codes.filter((c) => !foundCodes.has(c)).map((c) => ({ code: c, name: byCode[c].name }));
+      // Clientii din fisier care NU exista inca se CREEAZA (cu nume, localitate, cod
+      // cancello, ore, nota). Cei existenti raman neatinsi, cu soferul lor.
+      const toCreate = notFound.filter((n) => byCode[n.code].name).map((n) => {
+        const f = byCode[n.code];
+        return { name: f.name, client_code: f.code, comune: f.comune, province: f.province,
+          gate_code: f.gate, time_not_before: f.nb, time_by: f.by, note: f.note };
+      });
+      let created = 0;
+      if (!body.dry_run && toCreate.length) {
+        const up = await upsertFleetClients(resolved.fleet.id, toCreate);
+        if (up.error) return json({ error: up.error.message }, 500);
+        created = up.added;
+        try { await applyZonesForFleet(resolved.fleet.id); } catch (_e) { /* nu blocheaza importul */ }
+      }
       const plans: { id: string; upd: Record<string, any> }[] = [];
       for (const c of found) {
         const f = byCode[c.client_code];
@@ -1881,7 +1898,7 @@ Deno.serve(async (req) => {
             .update({ ...p.upd, updated_at: new Date().toISOString() }).eq('id', p.id).eq('fleet_id', resolved.fleet.id)));
         }
       }
-      return json({ ok: true, dry_run: !!body.dry_run, in_file: codes.length, matched: found.length, to_update: plans.length, unchanged: found.length - plans.length, not_found_count: notFound.length, not_found: notFound.slice(0, 40) });
+      return json({ ok: true, dry_run: !!body.dry_run, in_file: codes.length, matched: found.length, to_create: toCreate.length, created, to_update: plans.length, unchanged: found.length - plans.length, not_found_count: notFound.length, not_found: notFound.slice(0, 40) });
     }
 
     if (action === 'fleet_delete_client') {
