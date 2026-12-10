@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v690"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v692"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -1301,6 +1301,7 @@
     if (!document.hidden) loadTodayDeliveryBadge();
   });
   function renderConsegneOggi() {
+    consegneShowListAnyway = false;
     var el = document.getElementById('screen-consegne-oggi');
     var email = currentAccountEmail();
     // Cerut direct, gasit din captura reala trimisa de sofer:
@@ -1494,6 +1495,8 @@
     return state.deliveryRun.clients.filter(function (c) { return c.deliveryItemId && byId[c.deliveryItemId]; });
   }
 
+  var consegneShowListAnyway = false;
+
   function renderConsegneOggiList() {
     var listEl = document.getElementById('consegne-oggi-list');
     var warningEl = document.getElementById('consegne-oggi-warning');
@@ -1501,6 +1504,28 @@
     if (!todayDeliveryItems.length) {
       listEl.innerHTML = '<div style="color:var(--ink-soft,#9a9a9e);font-size:13px;">Nessuna consegna assegnata per oggi.</div>';
       if (warningEl) warningEl.innerHTML = '';
+      return;
+    }
+    // Cerut direct ("intrand in Consegne di oggi nu trebuie sa se deschida
+    // lista ca si cum totul ar fi incarcat; mai intai incarc fiecare client
+    // in parte, si DUPA vad lista intreaga"): cat timp NIMIC nu a fost
+    // inca pornit la Carico (toate randurile ramase sunt 'pending'), in
+    // locul listei apare un card mare care trimite la Carico. Imediat ce
+    // incarcarea a inceput sau s-a terminat, lista apare intreaga. Un
+    // link mic permite totusi vederea listei, ca sa nu existe fundatura.
+    var toLoad = todayDeliveryItems.filter(function (i) { return i.status !== 'delivered'; });
+    var nothingStarted = toLoad.length > 0 && toLoad.every(function (i) { return i.load_status === 'pending'; }) &&
+      !todayDeliveryItems.some(function (i) { return i.status === 'delivered' || i.status === 'not_delivered'; });
+    if (nothingStarted && !consegneShowListAnyway) {
+      if (warningEl) warningEl.innerHTML = '';
+      listEl.innerHTML = '<div style="background:linear-gradient(135deg,#E8542B,#C93F18);color:#fff;border-radius:20px;padding:22px 18px;text-align:center;box-shadow:0 6px 18px rgba(232,84,43,.35);">' +
+        '<div style="font-size:15px;font-weight:800;letter-spacing:1px;text-transform:uppercase;opacity:.95;">Prima il carico</div>' +
+        '<div style="font-size:54px;font-weight:900;line-height:1.05;margin:6px 0 2px;">' + toLoad.length + '</div>' +
+        '<div style="font-size:17px;font-weight:800;">' + (toLoad.length === 1 ? 'cliente da caricare' : 'clienti da caricare') + '</div>' +
+        '<div style="font-size:14px;font-weight:600;line-height:1.4;margin-top:12px;opacity:.97;">Premi <b>CARICO</b> e conferma i clienti uno per uno. Finito il carico, vedrai l\'elenco completo.</div></div>' +
+        '<div style="text-align:center;margin-top:12px;"><button type="button" id="consegne-show-list" style="background:none;border:none;color:var(--ink-soft);font-size:14px;font-weight:700;text-decoration:underline;padding:8px;">Mostra elenco comunque</button></div>';
+      var showBtn = document.getElementById('consegne-show-list');
+      if (showBtn) showBtn.addEventListener('click', function () { consegneShowListAnyway = true; renderConsegneOggiList(); });
       return;
     }
     var byId = {};
@@ -1851,26 +1876,33 @@
     var html = '<div style="position:fixed;top:0;left:0;right:0;background:var(--surface);border-bottom:1px solid var(--line);padding:calc(14px + var(--safe-top,0px)) 16px 14px;z-index:20;display:flex;align-items:center;gap:10px;">' +
       '<button id="carico-summary-exit-btn" style="background:none;border:none;color:var(--ink-soft);font-size:20px;">←</button>' +
       '<b style="font-size:14px;color:var(--ink);">Carico camion</b></div>';
+    function sumTile(bg, big, label) {
+      return '<div style="flex:1;background:' + bg + ';border-radius:16px;padding:16px 6px 12px;box-shadow:0 6px 16px rgba(0,0,0,.16);">' +
+        '<b style="display:block;font-size:38px;line-height:1;color:#fff;font-weight:800;">' + big + '</b>' +
+        '<span style="display:block;margin-top:8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#fff;font-weight:700;opacity:.95;">' + label + '</span></div>';
+    }
+    var okAll = !skipped.length;
     html += '<div style="padding:calc(70px + var(--safe-top,0px)) 16px 40px;text-align:center;">' +
-      '<div style="width:64px;height:64px;border-radius:50%;background:var(--teal-soft);color:var(--teal);display:flex;align-items:center;justify-content:center;font-size:32px;margin:0 auto 16px;">✓</div>' +
-      '<h2 style="margin:0 0 20px;color:var(--ink);">Carico completato</h2>' +
-      '<div style="display:flex;gap:8px;margin-bottom:20px;">' +
-      '<div style="flex:1;background:var(--surface-2);border-radius:10px;padding:10px;"><b style="display:block;font-size:20px;color:var(--ink);">' + caricoOrder.length + '</b><span style="font-size:11px;color:var(--ink-soft);">Clienti</span></div>' +
-      '<div style="flex:1;background:var(--surface-2);border-radius:10px;padding:10px;"><b style="display:block;font-size:20px;color:var(--ink);">' + tot.boli + '</b><span style="font-size:11px;color:var(--ink-soft);">Bolle</span></div>' +
-      '<div style="flex:1;background:var(--surface-2);border-radius:10px;padding:10px;"><b style="display:block;font-size:20px;color:var(--ink);">' + tot.colli + '</b><span style="font-size:11px;color:var(--ink-soft);">Colli</span></div>' +
+      '<div style="width:96px;height:96px;border-radius:50%;background:' + (okAll ? 'linear-gradient(135deg,#12B5A0,#0F9D8C)' : 'linear-gradient(135deg,#F5A623,#E8542B)') + ';color:#fff;display:flex;align-items:center;justify-content:center;font-size:52px;font-weight:800;margin:0 auto 16px;box-shadow:0 10px 24px rgba(15,157,140,.35);">' + (okAll ? '✓' : '!') + '</div>' +
+      '<h2 style="margin:0 0 6px;color:var(--ink);font-size:28px;font-weight:800;">Carico completato</h2>' +
+      '<div style="margin:0 0 20px;font-size:15px;color:var(--ink-soft);">' + (okAll ? 'Il furgone è pronto per la partenza' : (skipped.length + ' da controllare prima di partire')) + '</div>' +
+      '<div style="display:flex;gap:10px;margin-bottom:22px;">' +
+      sumTile('#0F9D8C', caricoOrder.length, 'Clienti') +
+      sumTile('#1B2A4A', tot.boli, 'Bolle') +
+      sumTile('#E8542B', tot.colli, 'Colli') +
       '</div>';
     if (skipped.length) {
       skipped.forEach(function (r, i) {
         var name = caricoOrder[caricoResults.indexOf(r)] ? caricoOrder[caricoResults.indexOf(r)].client_name : '';
-        html += '<div style="display:flex;align-items:center;gap:10px;background:var(--surface);border-radius:12px;padding:12px 14px;margin-bottom:8px;text-align:left;box-shadow:var(--shadow-sm);">' +
-          '<div style="width:22px;height:22px;border-radius:50%;background:var(--danger);color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;flex:none;">!</div>' +
-          '<div><b style="color:var(--ink);">' + escapeHtml(name) + '</b><div style="font-size:12px;color:var(--ink-soft);">' + escapeHtml(r.reason) + '</div></div></div>';
+        html += '<div style="display:flex;align-items:center;gap:12px;background:#FFF1EC;border:2px solid #E8542B;border-radius:14px;padding:14px;margin-bottom:10px;text-align:left;">' +
+          '<div style="width:32px;height:32px;border-radius:50%;background:#E8542B;color:#fff;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:800;flex:none;">!</div>' +
+          '<div><b style="color:#1B2A4A;font-size:16px;">' + escapeHtml(name) + '</b><div style="font-size:14px;color:#7A2E15;margin-top:2px;">' + escapeHtml(r.reason) + '</div></div></div>';
       });
     } else {
-      html += '<div style="color:var(--teal);font-weight:700;">Tutto caricato senza problemi ✓</div>';
+      html += '<div style="display:inline-block;background:#E3F7F3;color:#0B6E62;border:2px solid #0F9D8C;border-radius:999px;padding:10px 20px;font-size:16px;font-weight:800;">Tutto caricato senza problemi ✓</div>';
     }
-    html += '<button class="btn btn-accent" style="width:100%;margin-top:20px;" id="carico-back-btn">Torna a Consegne di oggi</button>' +
-      '<button class="btn btn-light" style="width:100%;margin-top:10px;" id="carico-restart-summary-btn">Ricomincia il carico</button></div>';
+    html += '<button class="btn btn-accent" style="width:100%;margin-top:26px;min-height:58px;font-size:18px;font-weight:800;border-radius:16px;box-shadow:0 8px 20px rgba(232,84,43,.35);" id="carico-back-btn">Torna a Consegne di oggi</button>' +
+      '<button style="width:100%;margin-top:12px;min-height:52px;font-size:16px;font-weight:700;border-radius:16px;background:#fff;color:#1B2A4A;border:2px solid #1B2A4A;" id="carico-restart-summary-btn">↻ Ricomincia il carico</button></div>';
     el.innerHTML = html;
     document.getElementById('carico-back-btn').addEventListener('click', function () { showScreen('consegne-oggi'); });
     document.getElementById('carico-restart-summary-btn').addEventListener('click', caricoRestart);
