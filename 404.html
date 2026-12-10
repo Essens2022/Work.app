@@ -4721,6 +4721,7 @@
         var iCode = hdr.indexOf('codice');
         if (iCode < 0 && iGiro > 0) iCode = iGiro - 1;
         if (iName < 0 || iManl < 0 || iCode < 0) return;
+        var iLoc = hdr.indexOf('localita_cliente'), iProv = iLoc >= 0 ? iLoc + 1 : -1;
         var iKey = hdr.indexOf('chiave'), iRem = hdr.indexOf('telecomando'), iGate = hdr.indexOf('codice cancello'), iNote = hdr.indexOf('note'), iTm = iManl + 1;
         for (var r = 1; r < aoa.length; r++) {
           var row = aoa[r];
@@ -4729,7 +4730,7 @@
           if (!/^\d{4,7}$/.test(code)) continue;
           var d = byCode[code];
           if (!d) { d = byCode[code] = { code: code }; order.push(code); }
-          var f = { name: get(iName), manl: get(iManl).toUpperCase(), tm: get(iTm), key: get(iKey), rem: get(iRem), gate: get(iGate), note: get(iNote) };
+          var f = { name: get(iName), comune: get(iLoc), province: get(iProv), manl: get(iManl).toUpperCase(), tm: get(iTm), key: get(iKey), rem: get(iRem), gate: get(iGate), note: get(iNote) };
           Object.keys(f).forEach(function (k) { if (f[k] && !d[k]) d[k] = f[k]; });
         }
       });
@@ -4740,7 +4741,7 @@
         if (d.rem) parts.push('Telecomando: ' + d.rem);
         if (d.tm) parts.push('Orario: ' + d.tm);
         if (d.note) parts.push(d.note);
-        return { code: code, name: d.name || '', gate: /^(SI|NO)$/i.test(d.gate || '') ? '' : (d.gate || ''), nb: tm.nb, by: tm.by, note: parts.join(' · ') };
+        return { code: code, name: d.name || '', comune: d.comune || '', province: /^[A-Za-z]{2}$/.test(d.province || '') ? d.province : '', gate: /^(SI|NO)$/i.test(d.gate || '') ? '' : (d.gate || ''), nb: tm.nb, by: tm.by, note: parts.join(' · ') };
       });
     }
     document.getElementById('openImportManlevaBtn').addEventListener('click', function () {
@@ -4770,14 +4771,15 @@
           if (!res || !res.ok) { document.getElementById('importClientsSummary').textContent = ''; document.getElementById('importClientsError').textContent = (res && res.error) || 'Errore durante il controllo del file.'; return; }
           document.getElementById('importClientsSummary').textContent =
             res.in_file + ' clienti nel file · ' + res.matched + ' trovati · ' + res.to_update + ' da aggiornare · ' + res.unchanged + ' già aggiornati' +
-            (res.not_found_count ? ' · ' + res.not_found_count + ' non presenti (non vengono creati)' : '') + '.';
+            (res.to_create ? ' · ' + res.to_create + ' nuovi clienti da creare' : '') + '.';
           var html = '<p style="font-size:13px;color:var(--ink-soft);">Si aggiornano: codice cancello, orari e note per l\'autista. Le note scritte a mano da te non vengono toccate.</p>';
           if (res.not_found && res.not_found.length) {
-            html += '<p style="font-size:12.5px;color:var(--ink-soft);margin-top:8px;"><b>Non presenti tra i clienti:</b> ' + res.not_found.map(function (n) { return esc((n.name || n.code)); }).join(', ') + (res.not_found_count > res.not_found.length ? '…' : '') + '</p>';
+            html += '<p style="font-size:12.5px;color:var(--ink-soft);margin-top:8px;"><b>Clienti nuovi che verranno creati:</b> ' + res.not_found.map(function (n) { return esc((n.name || n.code)); }).join(', ') + (res.not_found_count > res.not_found.length ? '…' : '') + '</p>';
           }
           document.getElementById('importClientsPreviewBody').innerHTML = html;
-          document.getElementById('importClientsConfirmBtn').disabled = !res.to_update;
-          document.getElementById('importClientsConfirmBtn').style.opacity = res.to_update ? '1' : '.5';
+          var manlevaWork = (res.to_update || 0) + (res.to_create || 0);
+          document.getElementById('importClientsConfirmBtn').disabled = !manlevaWork;
+          document.getElementById('importClientsConfirmBtn').style.opacity = manlevaWork ? '1' : '.5';
         });
       };
       reader.readAsArrayBuffer(file);
