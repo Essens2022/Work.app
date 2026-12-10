@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v692"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v693"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -2886,6 +2886,7 @@
   // opriri navigabile - adresa clientului (deja legata pe server) e
   // geocodata cu acelasi geocoder folosit peste tot in aplicatie,
   // apoi adaugate in run-ul de azi, exact ca un client adaugat manual.
+  var dpAddInFlight = {};
   function dpAddTodayDeliveriesToRun(items) {
     dpArchiveIfNewDay();
     // Cerut direct ("de ce sau pus 26 consegne dar in administrare arata
@@ -2898,8 +2899,12 @@
     var serverIds = {};
     items.forEach(function (it) { serverIds[it.id] = true; });
     var beforeCount = state.deliveryRun.clients.length;
+    var seenItem = {};
     state.deliveryRun.clients = state.deliveryRun.clients.filter(function (c) {
-      return !c.deliveryItemId || serverIds[c.deliveryItemId] || c.status === 'completed';
+      var keep = !c.deliveryItemId || serverIds[c.deliveryItemId] || c.status === 'completed';
+      // Dubluri deja adunate (aceeasi consegna de server de mai multe ori): ramane prima.
+      if (keep && c.deliveryItemId) { if (seenItem[c.deliveryItemId]) return false; seenItem[c.deliveryItemId] = true; }
+      return keep;
     });
     if (state.deliveryRun.clients.length !== beforeCount) {
       saveDeliveryRun(state.deliveryRun);
@@ -2907,8 +2912,9 @@
     }
     var existingIds = {};
     state.deliveryRun.clients.forEach(function (c) { if (c.deliveryItemId) existingIds[c.deliveryItemId] = true; });
-    var toAdd = items.filter(function (it) { return it.address && !existingIds[it.id] && it.status !== 'delivered'; });
+    var toAdd = items.filter(function (it) { return it.address && !existingIds[it.id] && !dpAddInFlight[it.id] && it.status !== 'delivered'; });
     if (!toAdd.length) return;
+    toAdd.forEach(function (it) { dpAddInFlight[it.id] = true; });
     // Cerut direct ("ordinea inconsistenta... geocodarea care esueaza
     // la cereri multe simultane"): clientii care au deja coordonate
     // memorate (dintr-o geocodare anterioara reusita, pastrate pe
@@ -2949,6 +2955,7 @@
       }).catch(function () { return { item: it, result: null }; });
     });
     Promise.all(geocodePromises).then(function (resolved) {
+      toAdd.forEach(function (it) { delete dpAddInFlight[it.id]; });
       var email = currentAccountEmail();
       resolved.forEach(function (r) {
         // Indirizzo non trovato: se il server ha mandato la posizione
@@ -4067,6 +4074,10 @@
   // primei opriri deja "completed", ramanand mereu printre cele
   // inca de facut, niciodata dupa una deja terminata.
   function dpInsertNewStop(stopObj) {
+    // Cerut direct ("unii clienti se pun de mai multe ori"): o consegna de pe
+    // server (deliveryItemId) intra in Percorso o singura data. Daca doua
+    // reimprospatari se suprapun (geocodarea dureaza), a doua nu mai adauga.
+    if (stopObj.deliveryItemId && state.deliveryRun.clients.some(function (c) { return c.deliveryItemId === stopObj.deliveryItemId; })) return;
     var firstCompletedIdx = state.deliveryRun.clients.findIndex(function (c) { return c.status === 'completed'; });
     if (firstCompletedIdx === -1) {
       state.deliveryRun.clients.push(stopObj);
