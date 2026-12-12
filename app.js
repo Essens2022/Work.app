@@ -160,7 +160,7 @@
   /* ---------------------------------------------------------------- */
   /* Constants                                                         */
   /* ---------------------------------------------------------------- */
-  var APP_VERSION = "pt-foglio-v693"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
+  var APP_VERSION = "pt-foglio-v694"; // bumped alongside sw.js CACHE_VERSION and version.json, every release
   var LS_PROFILE = "pt_profile_v1";
   // Requested directly: a small, discreet way to see how much of the
   // shared ORS daily quota remains — no label, just a bare
@@ -6901,7 +6901,7 @@
   // before, just no longer on the very FIRST transient blip.
   function dpFetchOrsOptimization(body) {
     function attempt() {
-      return fetch('https://api.openrouteservice.org/optimization', {
+      return fetch('https://api.heigit.org/vroom/v0/optimization', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': ORS_API_KEY },
         body: JSON.stringify(body)
@@ -7986,7 +7986,7 @@
     // Best-effort reverse geocoding, just to show a readable label — the
     // point itself is already set and usable even if this fails or is
     // slow (offline, rate-limited, etc.).
-    fetch('https://api.openrouteservice.org/geocode/reverse?api_key=' + encodeURIComponent(ORS_API_KEY) + '&point.lon=' + latlng.lng + '&point.lat=' + latlng.lat + '&size=1')
+    fetch('https://api.heigit.org/pelias/v1/reverse?api_key=' + encodeURIComponent(ORS_API_KEY) + '&point.lon=' + latlng.lng + '&point.lat=' + latlng.lat + '&size=1')
       .then(function (r) { dpTrackOrsQuota(r, 'geocode'); return r.json(); })
       .then(function (data) {
         var label = (data.features && data.features[0] && data.features[0].properties.label) || (latlng.lat.toFixed(5) + ', ' + latlng.lng.toFixed(5));
@@ -8698,7 +8698,7 @@
 
   function navGeocodeUrl(endpoint, text, opts) {
     opts = opts || {};
-    var url = 'https://api.openrouteservice.org/geocode/' + endpoint + '?api_key=' + encodeURIComponent(ORS_API_KEY) +
+    var url = 'https://api.heigit.org/pelias/v1/' + endpoint + '?api_key=' + encodeURIComponent(ORS_API_KEY) +
       '&text=' + encodeURIComponent(text) + '&size=8' +
       '&boundary.country=ITA';
     if (opts.venueOnly) url += '&layers=venue';
@@ -9323,7 +9323,7 @@
     if (requestAlternatives) {
       body.alternative_routes = { target_count: 3, weight_factor: 1.6, share_factor: 0.6 };
     }
-    return fetch('https://api.openrouteservice.org/v2/directions/' + orsProfile + '/geojson', {
+    return fetch('https://api.heigit.org/openrouteservice/v2/directions/' + orsProfile + '/geojson', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': ORS_API_KEY },
       body: JSON.stringify(body)
