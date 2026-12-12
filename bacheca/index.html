@@ -1689,7 +1689,7 @@ fLocationInput.addEventListener('input', function(){
   clearTimeout(locationSuggestTimer);
   if(q.length < 2){ fLocationSuggestEl.style.display = 'none'; return; }
   locationSuggestTimer = setTimeout(function(){
-    fetch('https://api.openrouteservice.org/geocode/autocomplete?api_key=' + ORS_API_KEY + '&text=' + encodeURIComponent(q) + '&boundary.country=ITA&layers=locality&size=6')
+    fetch('https://api.heigit.org/pelias/v1/autocomplete?api_key=' + ORS_API_KEY + '&text=' + encodeURIComponent(q) + '&boundary.country=ITA&layers=locality&size=6')
       .then(r => r.json())
       .then(data => {
         const features = (data && data.features) || [];
